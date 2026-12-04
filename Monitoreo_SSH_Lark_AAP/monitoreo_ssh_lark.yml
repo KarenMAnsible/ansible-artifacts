@@ -1,5 +1,6 @@
 ---
-# Plantilla AAP: inventario con grupo monitoreo_ssh_temporal; credencial SSH con sudo.
+# Plantilla AAP: inventario Assessment-Servidores, grupo monitoreo_ssh_temporal.
+# Adjuntar credencial Ansible Vault existente y, para hosts con llave, la credencial SSH.
 # La URL y, opcionalmente, la firma del bot se inyectan con una credencial de AAP
 # como variables de entorno LARK_WEBHOOK_URL y LARK_SIGNING_SECRET.
 - name: Revisar accesos SSH y enviar resumen a Lark
@@ -22,6 +23,47 @@
       delegate_to: localhost
       become: false
       run_once: true
+
+    - name: Cargar el Vault existente de accesos
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../group_vars/all/vault.yml"
+        name: _ssh_vault
+      no_log: true
+
+    - name: Seleccionar el acceso del host exacto
+      ansible.builtin.set_fact:
+        _ssh_access: "{{ _ssh_vault.viko_assessment_access.get(inventory_hostname, {}) }}"
+      no_log: true
+
+    - name: Validar los datos de conexión antes de acceder al servidor
+      ansible.builtin.assert:
+        that:
+          - _ssh_access is mapping
+          - _ssh_access.status | default('pendiente') == 'listo'
+          - _ssh_access.family | default('') == 'linux'
+          - _ssh_access.mode | default('') in ['password', 'key']
+          - (_ssh_access.address | default('') | string | length) > 0
+          - (_ssh_access.user | default('') | string | length) > 0
+          - _ssh_access.mode | default('') != 'password' or (_ssh_access.password | default('') | string | length) > 0
+        fail_msg: >-
+          El acceso de este host no está listo en Vault; verificar alias, IP,
+          usuario, tipo de acceso y credencial SSH cuando corresponda.
+      no_log: true
+
+    - name: Aplicar usuario, IP y puerto del Vault
+      ansible.builtin.set_fact:
+        ansible_host: "{{ _ssh_access.address }}"
+        ansible_user: "{{ _ssh_access.user }}"
+        ansible_connection: ssh
+        ansible_port: "{{ _ssh_access.port | default(22) | int }}"
+      no_log: true
+
+    - name: Aplicar contraseña solo a hosts con ese tipo de acceso
+      ansible.builtin.set_fact:
+        ansible_password: "{{ _ssh_access.password }}"
+        ansible_ssh_pass: "{{ _ssh_access.password }}"
+      when: _ssh_access.mode == 'password'
+      no_log: true
 
   tasks:
     - name: Leer eventos del servicio SSH en la ventana
