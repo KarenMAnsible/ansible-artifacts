@@ -1,0 +1,72 @@
+---
+# Plantilla AAP: inventario con grupo monitoreo_ssh_temporal; credencial SSH con sudo.
+# La URL y, opcionalmente, la firma del bot se inyectan con una credencial de AAP
+# como variables de entorno LARK_WEBHOOK_URL y LARK_SIGNING_SECRET.
+- name: Revisar accesos SSH y enviar resumen a Lark
+  hosts: monitoreo_ssh_temporal
+  gather_facts: false
+  become: true
+  vars:
+    ssh_lookback_hours: 8
+
+  pre_tasks:
+    - name: Validar ventana y disponibilidad del bot
+      ansible.builtin.assert:
+        that:
+          - (ssh_lookback_hours | int) >= 1
+          - (ssh_lookback_hours | int) <= 24
+          - lookup('ansible.builtin.env', 'LARK_WEBHOOK_URL') | length > 0
+        fail_msg: >-
+          Definir LARK_WEBHOOK_URL en la credencial de AAP y usar una
+          ventana de 1 a 24 horas.
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+  tasks:
+    - name: Leer eventos del servicio SSH en la ventana
+      ansible.builtin.raw: >-
+        LC_ALL=C journalctl -t sshd -t ssh
+        --since '{{ ssh_lookback_hours | int }} hours ago'
+        --no-pager -o short-iso
+      register: ssh_journal
+      changed_when: false
+
+    - name: Consultar sesiones actuales
+      ansible.builtin.raw: LC_ALL=C who -u
+      register: ssh_sessions
+      changed_when: false
+
+    - name: Consultar las últimas quince sesiones registradas
+      ansible.builtin.raw: LC_ALL=C last -i -n 15
+      register: ssh_history
+      changed_when: false
+
+    - name: Preparar el resumen sin modificar el servidor
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/ssh_lark_report.py"
+          - report
+        stdin: "{{ {'host': inventory_hostname, 'hours': (ssh_lookback_hours | int), 'journal': ssh_journal.stdout, 'sessions': ssh_sessions.stdout, 'history': ssh_history.stdout, 'job_id': (tower_job_id | default(''))} | to_json }}"
+      delegate_to: localhost
+      become: false
+      register: ssh_report
+      changed_when: false
+
+    - name: Mostrar el resumen en la salida del job
+      ansible.builtin.debug:
+        msg: "{{ ssh_report.stdout }}"
+
+    - name: Entregar el resumen al grupo de Lark
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/ssh_lark_report.py"
+          - send
+        stdin: "{{ ssh_report.stdout }}"
+      delegate_to: localhost
+      become: false
+      register: lark_delivery
+      changed_when: false
+      no_log: true
