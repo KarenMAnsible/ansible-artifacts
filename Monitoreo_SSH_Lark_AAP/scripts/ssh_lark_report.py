@@ -38,9 +38,16 @@ def extract_ip(message):
     return valid_ip((found.group(1) or found.group(2)) if found else None)
 
 
+def listed_source(line, sources):
+    """Detecta una IP completa en salidas de who/last, sin coincidencias parciales."""
+    return any(valid_ip(word) in sources for word in line.split())
+
+
 def summarize(payload):
     host = payload["host"]
     hours = int(payload["hours"])
+    authorized = {valid_ip(ip) for ip in payload.get("authorized_sources", [])}
+    authorized.discard(None)
     failed = collections.Counter()
     accepted = collections.Counter()
     invalid = collections.Counter()
@@ -80,22 +87,32 @@ def summarize(payload):
     if rows == 0:
         lines.append("ATENCIÓN: journalctl no devolvió eventos de sshd/ssh. Verificar acceso, retención y origen de los logs; no se puede concluir que no hubo intentos.")
     else:
-        ips = sorted(set(failed) | set(accepted) | set(invalid), key=lambda ip: (-failed[ip], -accepted[ip], ip))
-        lines.append("IPs observadas: {} | fallos SSH explícitos: {} | accesos aceptados: {}".format(
-            len(ips), sum(failed.values()), sum(accepted.values())
+        ips = sorted(set(failed) | set(invalid) | (set(accepted) - authorized), key=lambda ip: (-failed[ip], -accepted[ip], ip))
+        accepted_aap = sum(accepted[ip] for ip in authorized)
+        accepted_review = sum(count for ip, count in accepted.items() if ip not in authorized)
+        lines.append("IPs para revisión: {} | fallos SSH explícitos: {} | accesos aceptados fuera de AAP: {}".format(
+            len(ips), sum(failed.values()), accepted_review
         ))
+        lines.append("Accesos aceptados desde AAP (detalle omitido): {}".format(accepted_aap))
         lines.append("IP | fallos | usuario inválido | aceptados | primer/último evento")
         for ip in ips:
             lines.append("{} | {} | {} | {} | {} / {}".format(
                 ip, failed[ip], invalid[ip], accepted[ip], first[ip], last[ip]
             ))
         if not ips:
-            lines.append("Sin eventos de fallo/aceptación con IP identificable; verificar eventos SSH en AAP.")
-    lines.append("Sesiones visibles ahora (who -u):")
-    lines.extend(payload["sessions"].splitlines()[:12] or ["Ninguna visible en who."])
-    lines.append("Últimas sesiones en wtmp (last -i; no limitadas a {} h):".format(hours))
-    last_lines = [line for line in payload["history"].splitlines() if line.strip() and not line.startswith("wtmp begins")]
-    lines.extend(last_lines[:10] or ["Sin registros visibles en last."])
+            lines.append("Sin IPs para revisión; comprobar disponibilidad del journal en la salida del job.")
+    # Si la misma IP autorizada muestra fallos, dejar de ocultar sus sesiones.
+    quiet_sources = authorized - set(failed) - set(invalid)
+    session_lines = payload["sessions"].splitlines()
+    session_review = [line for line in session_lines if not listed_source(line, quiet_sources)]
+    lines.append("Sesiones visibles ahora (who -u; omitiendo AAP sin fallos):")
+    lines.extend(session_review[:12] or ["Ninguna adicional visible en who."])
+    lines.append("Sesiones de AAP omitidas: {}".format(len(session_lines) - len(session_review)))
+    lines.append("Últimas sesiones en wtmp (last -i; no limitadas a {} h; omitiendo AAP sin fallos):".format(hours))
+    history_lines = [line for line in payload["history"].splitlines() if line.strip() and not line.startswith("wtmp begins")]
+    history_review = [line for line in history_lines if not listed_source(line, quiet_sources)]
+    lines.extend(history_review[:10] or ["Sin sesiones adicionales entre las últimas entradas."])
+    lines.append("Sesiones históricas de AAP omitidas: {}".format(len(history_lines) - len(history_review)))
     lines.append("Los fallos son eventos explícitos, no intentos únicos; 'usuario inválido' puede referirse al mismo intento. who/last dependen de utmp/wtmp. Revisar las IP antes de bloquear.")
     return "\n".join(lines)
 

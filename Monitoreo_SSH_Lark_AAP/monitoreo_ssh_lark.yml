@@ -9,6 +9,10 @@
   become: true
   vars:
     ssh_lookback_hours: 8
+    # Fuente de AAP confirmada para Moyel: ocultar sus accesos correctos del
+    # listado de revisión. Sus fallos siempre se siguen reportando.
+    ssh_authorized_sources:
+      - 47.85.193.227
 
   pre_tasks:
     - name: Validar ventana y disponibilidad del bot
@@ -73,16 +77,106 @@
         --no-pager -o short-iso
       register: ssh_journal
       changed_when: false
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Avisar a Lark si no se pudieron leer los eventos SSH
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/ssh_lark_report.py"
+          - send
+        stdin: >-
+          VIKO SSH | ERROR DE MONITOREO
+          Servidor: {{ inventory_hostname }}.
+          No se pudo leer el registro SSH; este reporte no contiene resultados.
+          AAP job: {{ tower_job_id | default('sin ID') }}.
+          Revisar la salida del job para identificar la causa.
+      delegate_to: localhost
+      become: false
+      register: lark_journal_error
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: (ssh_journal.failed | default(false) | bool) or (ssh_journal.unreachable | default(false) | bool)
+
+    - name: Detener el job si falló la lectura SSH
+      ansible.builtin.fail:
+        msg: >-
+          No se pudo leer SSH en {{ inventory_hostname }}.
+          Aviso a Lark: {{ 'aceptado' if (lark_journal_error.rc | default(1) | int) == 0 else 'falló' }}.
+          Detalle: {{ ssh_journal.msg | default(ssh_journal.stderr | default('consultar evento de AAP')) }}
+      when: (ssh_journal.failed | default(false) | bool) or (ssh_journal.unreachable | default(false) | bool)
 
     - name: Consultar sesiones actuales
       ansible.builtin.raw: LC_ALL=C who -u
       register: ssh_sessions
       changed_when: false
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Avisar a Lark si falló la consulta de sesiones actuales
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/ssh_lark_report.py"
+          - send
+        stdin: >-
+          VIKO SSH | ERROR DE MONITOREO
+          Servidor: {{ inventory_hostname }}.
+          No se pudieron consultar las sesiones actuales.
+          AAP job: {{ tower_job_id | default('sin ID') }}.
+          Revisar la salida del job para identificar la causa.
+      delegate_to: localhost
+      become: false
+      register: lark_sessions_error
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: (ssh_sessions.failed | default(false) | bool) or (ssh_sessions.unreachable | default(false) | bool)
+
+    - name: Detener el job si falló la consulta de sesiones
+      ansible.builtin.fail:
+        msg: >-
+          No se pudieron consultar sesiones en {{ inventory_hostname }}.
+          Aviso a Lark: {{ 'aceptado' if (lark_sessions_error.rc | default(1) | int) == 0 else 'falló' }}.
+          Detalle: {{ ssh_sessions.msg | default(ssh_sessions.stderr | default('consultar evento de AAP')) }}
+      when: (ssh_sessions.failed | default(false) | bool) or (ssh_sessions.unreachable | default(false) | bool)
 
     - name: Consultar las últimas quince sesiones registradas
       ansible.builtin.raw: LC_ALL=C last -i -n 15
       register: ssh_history
       changed_when: false
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Avisar a Lark si falló la consulta del historial
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/ssh_lark_report.py"
+          - send
+        stdin: >-
+          VIKO SSH | ERROR DE MONITOREO
+          Servidor: {{ inventory_hostname }}.
+          No se pudo consultar el historial de sesiones.
+          AAP job: {{ tower_job_id | default('sin ID') }}.
+          Revisar la salida del job para identificar la causa.
+      delegate_to: localhost
+      become: false
+      register: lark_history_error
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: (ssh_history.failed | default(false) | bool) or (ssh_history.unreachable | default(false) | bool)
+
+    - name: Detener el job si falló la consulta del historial
+      ansible.builtin.fail:
+        msg: >-
+          No se pudo consultar historial en {{ inventory_hostname }}.
+          Aviso a Lark: {{ 'aceptado' if (lark_history_error.rc | default(1) | int) == 0 else 'falló' }}.
+          Detalle: {{ ssh_history.msg | default(ssh_history.stderr | default('consultar evento de AAP')) }}
+      when: (ssh_history.failed | default(false) | bool) or (ssh_history.unreachable | default(false) | bool)
 
     - name: Preparar el resumen sin modificar el servidor
       ansible.builtin.command:
@@ -90,7 +184,7 @@
           - python3
           - "{{ playbook_dir }}/scripts/ssh_lark_report.py"
           - report
-        stdin: "{{ {'host': inventory_hostname, 'hours': (ssh_lookback_hours | int), 'journal': ssh_journal.stdout, 'sessions': ssh_sessions.stdout, 'history': ssh_history.stdout, 'job_id': (tower_job_id | default(''))} | to_json }}"
+        stdin: "{{ {'host': inventory_hostname, 'hours': (ssh_lookback_hours | int), 'journal': ssh_journal.stdout, 'sessions': ssh_sessions.stdout, 'history': ssh_history.stdout, 'job_id': (tower_job_id | default('')), 'authorized_sources': ssh_authorized_sources} | to_json }}"
       delegate_to: localhost
       become: false
       register: ssh_report
