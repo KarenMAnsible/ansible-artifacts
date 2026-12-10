@@ -10,6 +10,8 @@ $script:ErrorCount = 0
 $script:FileCount = 0
 $script:ArchiveCount = 0
 $script:NestedBytes = 0L
+$script:Log4jOnly = (@($config.checks).Count -eq 1 -and 'log4j' -in @($config.checks))
+$script:DeferredZip = New-Object 'System.Collections.Generic.List[object]'
 $script:BudgetExhausted = $false
 $script:Completed = New-Object 'System.Collections.Generic.List[string]'
 $script:Absent = New-Object 'System.Collections.Generic.List[string]'
@@ -123,7 +125,19 @@ function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
         if ($core -and -not $found.ContainsKey('log4j-core')) {Add-Observation 'log4j-core' $Path '' 'embedded_classes' $jndi}
         if ($struts -and -not $found.ContainsKey('struts2-core')) {Add-Observation 'struts2-core' $Path '' 'embedded_classes'}
         if ($log1 -and -not $found.ContainsKey('log4j1')) {Add-Observation 'log4j1' $Path '' 'embedded_classes'}
-        foreach ($entry in $zip.Entries) {
+        $nestedEntries = $zip.Entries
+        if ($script:Log4jOnly) {
+            $nestedEntries = @($zip.Entries |
+                Where-Object {$_.FullName -match '\.(jar|war|ear|zip)$'} |
+                Sort-Object -Property @{
+                    Expression = {
+                        if ($_.FullName -match 'log4j|pax.logging') {0}
+                        elseif ($_.FullName -match '\.(jar|war|ear)$') {1}
+                        else {2}
+                    }
+                })
+        }
+        foreach ($entry in $nestedEntries) {
             if (Test-Expired) {return}
             if ($entry.FullName -notmatch '\.(jar|war|ear|zip)$') {continue}
             $child=$Path+'!'+$entry.FullName
@@ -149,6 +163,14 @@ function Inspect-File($File) {
         Add-Observation 'php' $File.FullName $version 'windows_product_version'
     }
     if ($File.Extension -notin @('.jar','.war','.ear','.zip') -or -not (@($config.checks) | Where-Object {$_ -in @('log4j','struts')})) {return}
+    if ($script:Log4jOnly -and $File.Extension -eq '.zip') {
+        $script:DeferredZip.Add($File)
+        return
+    }
+    Inspect-ArchiveFile $File
+}
+function Inspect-ArchiveFile($File) {
+    if (Test-Expired) {return}
     if ($File.Length -gt ([long]$config.max_archive_mb*1048576)) {Add-Problem $File.FullName 'zip_excede_tamano'; return}
     $stream=$null
     try {
@@ -183,6 +205,10 @@ function Walk-Roots {
             }
         }
         if (-not $script:BudgetExhausted) {$script:Completed.Add($root)}
+    }
+    foreach ($file in $script:DeferredZip) {
+        if (Test-Expired) {break}
+        Inspect-ArchiveFile $file
     }
 }
 function Invoke-Bounded([string]$Exe,[string]$Arguments) {
