@@ -1,13 +1,16 @@
 ---
 # Inventario de exposición CVE-2026-142748 (NemesIIS).
-# Sólo lectura. Ubicar en viko-recon/ dentro de ansible-artifacts.
+# Sólo lectura en Windows; escribe TXT en el montaje compartido de AAP.
+# Ubicar en viko-recon/ dentro de ansible-artifacts.
 # La primera tarea carga el Vault existente desde viko-recon/tasks/vault_accesos.yml.
 # AAP debe asociar la credencial Vault que descifra group_vars/all/vault.yml.
 # No solicita credenciales ni define Survey.
-# Evidencia: resultado estructurado por host en el job de AAP.
+# Evidencia: resultado en AAP y un TXT por host en /viko-reportes/TXT/.
 - name: Inventariar IIS y ASP.NET Framework para CVE-2026-142748
   hosts: windows
   gather_facts: false
+  vars:
+    nemesiis_txt_dir: /viko-reportes/TXT
   tasks:
     - name: Preparar acceso Windows desde el Vault existente
       ansible.builtin.include_tasks: tasks/vault_accesos.yml
@@ -19,10 +22,12 @@
           $Ansible.Changed = $false
           $errores = @()
           $features = @()
+          $featuresConsultadas = $false
           try {
             Import-Module ServerManager -ErrorAction Stop
             $features = @(Get-WindowsFeature -Name Web-Server,Web-Asp-Net,Web-Asp-Net45,NET-Framework-Core -ErrorAction Stop |
               Where-Object { $_.Installed } | Select-Object -ExpandProperty Name)
+            $featuresConsultadas = $true
           } catch {
             $errores += "No se pudieron consultar las características: $($_.Exception.Message)"
           }
@@ -37,11 +42,15 @@
           } catch {
             $errores += "No se pudo leer el registro de .NET 4.x: $($_.Exception.Message)"
           }
-          $net35 = $null
-          try {
-            $net35 = ((Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5' -ErrorAction Stop).Install -eq 1)
-          } catch {
-            $errores += "No se pudo confirmar .NET 3.5: $($_.Exception.Message)"
+          $net35 = $false
+          $net35Path = 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5'
+          if (Test-Path -LiteralPath $net35Path) {
+            try {
+              $net35 = ((Get-ItemProperty -LiteralPath $net35Path -ErrorAction Stop).Install -eq 1)
+            } catch {
+              $net35 = $null
+              $errores += "No se pudo confirmar .NET 3.5: $($_.Exception.Message)"
+            }
           }
 
           $dlls = @()
@@ -76,6 +85,8 @@
 
           $Ansible.Result = [ordered]@{
             host = $env:COMPUTERNAME
+            fecha_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+            sello_utc = [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')
             sistema = (Get-CimInstance Win32_OperatingSystem).Caption
             iis_detectado = $iis
             w3svc_estado = if ($w3svc) { [string]$w3svc.Status } else { 'No instalado' }
@@ -85,7 +96,7 @@
             net4_release = $release
             system_web = $dlls
             sitios_iis = $sitios
-            revision = if (-not $iis -and $features.Count -gt 0) {
+            revision = if (-not $iis -and $featuresConsultadas) {
               'IIS no detectado'
             } elseif ($iis -and $aspnet) {
               'Priorizar: confirmar KB de diciembre y versión corregida según SO y rama .NET'
@@ -97,6 +108,59 @@
           }
       register: inspeccion
 
+    - name: Comprobar montaje compartido para los TXT
+      ansible.builtin.stat:
+        path: "{{ nemesiis_txt_dir }}"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      register: montaje_reportes
+
+    - name: Detenerse si el directorio de reportes no está disponible
+      ansible.builtin.assert:
+        that:
+          - montaje_reportes.stat.isdir | default(false)
+        fail_msg: "No existe el montaje {{ nemesiis_txt_dir }} en el entorno de ejecución de AAP; no se guardó el TXT."
+
+    - name: Guardar TXT de evidencia en el servidor de Ansible
+      ansible.builtin.copy:
+        dest: >-
+          {{ nemesiis_txt_dir }}/NemesIIS_{{ inventory_hostname | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ ansible_host | default('sin_ip') | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ inspeccion.result.sello_utc }}.txt
+        mode: '0640'
+        content: |
+          VIKO | Assessment CVE-2026-142748 (NemesIIS)
+          Fecha UTC: {{ inspeccion.result.fecha_utc }}
+          Job AAP: {{ awx_job_id | default('sin_id') }}
+          Alias del inventario: {{ inventory_hostname }}
+          IP: {{ ansible_host | default('no disponible') }}
+          Host Windows: {{ inspeccion.result.host }}
+          Sistema: {{ inspeccion.result.sistema }}
+
+          RESULTADO PRELIMINAR: {{ inspeccion.result.revision }}
+          IIS detectado: {{ inspeccion.result.iis_detectado }}
+          W3SVC: {{ inspeccion.result.w3svc_estado }}
+          ASP.NET clásico detectado por característica: {{ inspeccion.result.aspnet_clasico_detectado_por_caracteristica }}
+          .NET 3.5 instalado: {{ inspeccion.result.net35_instalado }}
+          .NET 4.x Release: {{ inspeccion.result.net4_release }}
+
+          Características instaladas consultadas:
+          {{ inspeccion.result.caracteristicas_instaladas | to_nice_json(indent=2) | indent(2) }}
+          Versiones System.Web.dll:
+          {{ inspeccion.result.system_web | to_nice_json(indent=2) | indent(2) }}
+          Sitios IIS:
+          {{ inspeccion.result.sitios_iis | to_nice_json(indent=2) | indent(2) }}
+          Errores de consulta:
+          {{ inspeccion.result.errores | to_nice_json(indent=2) | indent(2) }}
+
+          Nota: IIS/ASP.NET y versiones requieren contraste con la actualización
+          Microsoft aplicable. Un hallazgo preliminar no confirma explotación.
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      register: reporte_txt
+
     - name: Mostrar evidencia por servidor
       ansible.builtin.debug:
-        var: inspeccion.result
+        msg:
+          resultado: "{{ inspeccion.result }}"
+          txt_en_aap: "{{ reporte_txt.dest }}"
