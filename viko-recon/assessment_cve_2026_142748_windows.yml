@@ -1,0 +1,102 @@
+---
+# Inventario de exposición CVE-2026-142748 (NemesIIS).
+# Sólo lectura. Ubicar en viko-recon/ dentro de ansible-artifacts.
+# La primera tarea carga el Vault existente desde viko-recon/tasks/vault_accesos.yml.
+# AAP debe asociar la credencial Vault que descifra group_vars/all/vault.yml.
+# No solicita credenciales ni define Survey.
+# Evidencia: resultado estructurado por host en el job de AAP.
+- name: Inventariar IIS y ASP.NET Framework para CVE-2026-142748
+  hosts: windows
+  gather_facts: false
+  tasks:
+    - name: Preparar acceso Windows desde el Vault existente
+      ansible.builtin.include_tasks: tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Consultar características y versiones instaladas
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $errores = @()
+          $features = @()
+          try {
+            Import-Module ServerManager -ErrorAction Stop
+            $features = @(Get-WindowsFeature -Name Web-Server,Web-Asp-Net,Web-Asp-Net45,NET-Framework-Core -ErrorAction Stop |
+              Where-Object { $_.Installed } | Select-Object -ExpandProperty Name)
+          } catch {
+            $errores += "No se pudieron consultar las características: $($_.Exception.Message)"
+          }
+
+          $w3svc = Get-Service -Name W3SVC -ErrorAction SilentlyContinue
+          $iis = if ($features -contains 'Web-Server') { $true } elseif ($w3svc) { $true } else { $false }
+          $aspnet = ($features -contains 'Web-Asp-Net') -or ($features -contains 'Web-Asp-Net45')
+
+          $release = $null
+          try {
+            $release = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop).Release
+          } catch {
+            $errores += "No se pudo leer el registro de .NET 4.x: $($_.Exception.Message)"
+          }
+          $net35 = $null
+          try {
+            $net35 = ((Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5' -ErrorAction Stop).Install -eq 1)
+          } catch {
+            $errores += "No se pudo confirmar .NET 3.5: $($_.Exception.Message)"
+          }
+
+          $dlls = @()
+          foreach ($arquitectura in @('Framework', 'Framework64')) {
+            foreach ($version in @('v2.0.50727', 'v4.0.30319')) {
+              $ruta = Join-Path $env:WINDIR "Microsoft.NET\$arquitectura\$version\System.Web.dll"
+              if (Test-Path -LiteralPath $ruta) {
+                try {
+                  $dll = Get-Item -LiteralPath $ruta -ErrorAction Stop
+                  $dlls += [pscustomobject]@{
+                    ruta = $ruta
+                    version_archivo = $dll.VersionInfo.FileVersion
+                  }
+                } catch {
+                  $errores += "No se pudo consultar ${ruta}: $($_.Exception.Message)"
+                }
+              }
+            }
+          }
+
+          $sitios = @()
+          if ($iis) {
+            try {
+              Import-Module WebAdministration -ErrorAction Stop
+              $sitios = @(Get-Website -ErrorAction Stop | ForEach-Object {
+                [pscustomobject]@{ nombre = $_.Name; estado = [string]$_.State }
+              })
+            } catch {
+              $errores += "No se pudo consultar el listado de sitios IIS: $($_.Exception.Message)"
+            }
+          }
+
+          $Ansible.Result = [ordered]@{
+            host = $env:COMPUTERNAME
+            sistema = (Get-CimInstance Win32_OperatingSystem).Caption
+            iis_detectado = $iis
+            w3svc_estado = if ($w3svc) { [string]$w3svc.Status } else { 'No instalado' }
+            caracteristicas_instaladas = $features
+            aspnet_clasico_detectado_por_caracteristica = $aspnet
+            net35_instalado = $net35
+            net4_release = $release
+            system_web = $dlls
+            sitios_iis = $sitios
+            revision = if (-not $iis -and $features.Count -gt 0) {
+              'IIS no detectado'
+            } elseif ($iis -and $aspnet) {
+              'Priorizar: confirmar KB de diciembre y versión corregida según SO y rama .NET'
+            } else {
+              'Revisión manual: presencia/uso de ASP.NET o características no confirmados'
+            }
+            limitaciones = @('La presencia de DLL no prueba que IIS la utilice', 'La versión debe compararse con la actualización aplicable al SO; los sitios no prueban exposición desde Internet')
+            errores = $errores
+          }
+      register: inspeccion
+
+    - name: Mostrar evidencia por servidor
+      ansible.builtin.debug:
+        var: inspeccion.result
