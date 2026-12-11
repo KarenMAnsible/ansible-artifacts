@@ -1,0 +1,206 @@
+---
+# Aplicación de parches en UN host autorizado por ejecución, SIN reinicio automático.
+# Ubicar junto a tasks/vault_accesos.yml en viko-recon/ de ansible-artifacts.
+# AAP: patch_target=nombre_exacto; patch_confirmation=APLICAR_PARCHES.
+- name: Aplicar actualizaciones Linux
+  hosts: "{{ patch_target | default('host_no_indicado') }}:&linux"
+  gather_facts: false
+  become: false
+  serial: 1
+  pre_tasks:
+    - name: Cargar acceso Linux desde Vault
+      ansible.builtin.include_tasks: tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Confirmar modo y familia del acceso Linux
+      ansible.builtin.assert:
+        that:
+          - _viko_access.mode == 'password'
+          - _viko_access.family == 'linux'
+      no_log: true
+
+    - name: Exigir confirmación y sistema compatible
+      ansible.builtin.assert:
+        that:
+          - patch_target is defined
+          - inventory_hostname == patch_target
+          - patch_confirmation | default('') == 'APLICAR_PARCHES'
+        fail_msg: "Indicar patch_target y patch_confirmation=APLICAR_PARCHES."
+
+    - name: Recopilar facts Linux después de asignar acceso
+      ansible.builtin.setup:
+
+    - name: Exigir sistema Linux compatible
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family in ['RedHat', 'Suse', 'Debian']
+          - ansible_os_family != 'RedHat' or ansible_distribution_major_version | int >= 8
+        fail_msg: "RHEL/CentOS 7 y otros sistemas sin DNF requieren un plan de parcheo separado."
+
+    - name: Registrar estado anterior
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          sistema: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+          kernel_antes: "{{ ansible_kernel }}"
+          momento_antes: "{{ ansible_date_time.iso8601 }}"
+
+  tasks:
+    - name: Actualizar paquetes ya instalados RHEL
+      ansible.builtin.dnf:
+        name: '*'
+        state: latest
+        update_only: true
+        update_cache: true
+      become: true
+      register: patch_result
+      when: ansible_os_family == 'RedHat'
+
+    - name: Actualizar paquetes SUSE sin cambio de proveedor
+      community.general.zypper:
+        name: '*'
+        state: latest
+        update_cache: true
+        allow_vendor_change: false
+      become: true
+      register: suse_result
+      when: ansible_os_family == 'Suse'
+
+    - name: Actualizar paquetes Debian/Ubuntu sin dist-upgrade
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: safe
+      become: true
+      register: debian_result
+      when: ansible_os_family == 'Debian'
+
+    - name: Consultar si Debian/Ubuntu requiere reinicio
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: debian_reboot
+      when: ansible_os_family == 'Debian'
+
+    - name: Verificar pendientes RHEL después de actualizar
+      ansible.builtin.command: dnf -q check-update
+      register: rhel_post
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == 'RedHat'
+
+    - name: Verificar paquetes pendientes SUSE
+      ansible.builtin.command: zypper --non-interactive list-updates
+      register: suse_post
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == 'Suse'
+
+    - name: Verificar parches pendientes SUSE
+      ansible.builtin.command: zypper --non-interactive list-patches
+      register: suse_patches_post
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == 'Suse'
+
+    - name: Verificar pendientes Debian/Ubuntu
+      ansible.builtin.command: apt list --upgradable
+      register: debian_post
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == 'Debian'
+
+    - name: Calcular estado de verificación Linux
+      ansible.builtin.set_fact:
+        patch_verification_status: >-
+          {{
+            ('SIN_PENDIENTES_REPORTADOS' if rhel_post.rc == 0 else 'PENDIENTES' if rhel_post.rc == 100 else 'NO_DETERMINADO')
+            if ansible_os_family == 'RedHat'
+            else (
+              'NO_DETERMINADO'
+              if suse_post.rc != 0 or suse_patches_post.rc != 0 or
+                (suse_patches_post.stdout | regex_findall('([0-9]+) patches needed') | length == 0)
+              else 'PENDIENTES'
+              if (suse_post.stdout_lines | select('match', '^v\\s*\\|') | list | length > 0) or
+                (suse_patches_post.stdout | regex_findall('([0-9]+) patches needed') | first | int > 0)
+              else 'SIN_PENDIENTES_REPORTADOS'
+            )
+            if ansible_os_family == 'Suse'
+            else (
+              'NO_DETERMINADO'
+              if debian_post.rc != 0
+              else 'PENDIENTES'
+              if (debian_post.stdout_lines | reject('match', '^Listing') | reject('equalto', '') | list | length > 0)
+              else 'SIN_PENDIENTES_REPORTADOS'
+            )
+          }}
+
+    - name: Registrar resultado y pendientes sin reiniciar
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          sistema: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+          cambio: "{{ patch_result.changed | default(suse_result.changed | default(debian_result.changed | default(false))) }}"
+          verificacion: "{{ patch_verification_status }}"
+          pendientes_detalle: "{{ rhel_post.stdout | default(suse_post.stdout | default(debian_post.stdout | default('NO_DISPONIBLE'))) }}"
+          parches_suse: "{{ suse_patches_post.stdout | default('NO_APLICA') }}"
+          reinicio_debian: "{{ debian_reboot.stat.exists | default('N/D') }}"
+          suse_reinicio_reportado: "{{ suse_result.reboot_required | default('N/D') }}"
+          nota: "Consulta posterior provisional. No se reinició el host; repetir assessment tras el reinicio y validar servicios."
+
+- name: Aplicar actualizaciones Windows
+  hosts: "{{ patch_target | default('host_no_indicado') }}:&windows"
+  gather_facts: false
+  serial: 1
+  pre_tasks:
+    - name: Cargar acceso Windows desde Vault
+      ansible.builtin.include_tasks: tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Confirmar modo y familia del acceso Windows
+      ansible.builtin.assert:
+        that:
+          - _viko_access.mode == 'password'
+          - _viko_access.family == 'windows'
+      no_log: true
+
+    - name: Exigir confirmación para Windows
+      ansible.builtin.assert:
+        that:
+          - patch_target is defined
+          - inventory_hostname == patch_target
+          - patch_confirmation | default('') == 'APLICAR_PARCHES'
+        fail_msg: "Indicar patch_target y patch_confirmation=APLICAR_PARCHES."
+
+  tasks:
+    - name: Instalar parches Windows de seguridad y críticos sin reinicio
+      ansible.windows.win_updates:
+        state: installed
+        category_names:
+          - Security Updates
+          - Critical Updates
+          - Update Rollups
+        reboot: false
+      register: windows_result
+
+    - name: Consultar todas las categorías de Windows Update después del parcheo
+      ansible.windows.win_updates:
+        state: searched
+        category_names: '*'
+      register: windows_post
+      ignore_errors: true
+
+    - name: Registrar resultado Windows
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          sistema: Windows
+          encontradas: "{{ windows_result.found_update_count | default('N/D') }}"
+          instaladas: "{{ windows_result.installed_update_count | default('N/D') }}"
+          fallidas: "{{ windows_result.failed_update_count | default('N/D') }}"
+          reinicio_requerido: "{{ windows_result.reboot_required | default('N/D') }}"
+          verificacion: >-
+            {{ 'NO_DETERMINADO' if windows_post is failed else
+               'REINICIO_PENDIENTE' if windows_result.reboot_required | default(false) else
+               'PENDIENTES' if windows_post.found_update_count | default(0) | int > 0 else
+               'SIN_PENDIENTES_REPORTADOS' }}
+          kbs_pendientes: "{{ windows_post.updates | default({}) }}"
+          nota: "Consulta posterior provisional; repetir assessment después del reinicio y validar servicios."

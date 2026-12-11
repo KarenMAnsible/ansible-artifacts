@@ -1,0 +1,1521 @@
+---
+# assessment_universal.yml
+# Assessment sin instalacion ni reinicio. Los gestores de paquetes/Windows Update
+# pueden refrescar sus metadatos durante la consulta; los reportes se escriben en AAP.
+# Ubicar en viko-recon/ del proyecto que ya contiene tasks/vault_accesos.yml
+# y group_vars/all/vault.yml. No requiere encuesta ni credencial Machine global.
+
+- name: Assessment Linux
+  hosts: linux
+  gather_facts: false
+  become: false
+  vars:
+    disk_warn_pct: 85
+    disk_critical_pct: 95
+    assessment_root: "/viko-reportes/TXT/assessment"
+
+  pre_tasks:
+    - name: Cargar acceso Linux desde Vault por alias de inventario
+      ansible.builtin.include_tasks: tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Exigir registro Vault con contraseña para Linux
+      ansible.builtin.assert:
+        that:
+          - _viko_access.mode == 'password'
+          - _viko_access.family == 'linux'
+        fail_msg: "El alias requiere un acceso distinto; revisar su registro antes de ejecutar."
+      no_log: true
+
+    - name: Detectar Python compatible para Ansible
+      ansible.builtin.raw: |
+        if [ -x /usr/bin/python3 ]; then
+          V=$(/usr/bin/python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+          MAJOR=$(echo "$V" | cut -d. -f1)
+          MINOR=$(echo "$V" | cut -d. -f2)
+
+          if [ "$MAJOR" -gt 3 ] 2>/dev/null || { [ "$MAJOR" -eq 3 ] 2>/dev/null && [ "$MINOR" -ge 6 ] 2>/dev/null; }; then
+            echo /usr/bin/python3
+            exit 0
+          fi
+        fi
+
+        if [ -x /usr/bin/python2.7 ]; then
+          echo /usr/bin/python2.7
+          exit 0
+        fi
+
+        if [ -x /usr/bin/python ]; then
+          V=$(/usr/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+          if [ "$V" = "2.7" ]; then
+            echo /usr/bin/python
+            exit 0
+          fi
+        fi
+
+        echo SIN_PYTHON_COMPATIBLE
+      register: python_detectado
+      changed_when: false
+      failed_when: false
+
+    - name: Definir interprete Python detectado
+      ansible.builtin.set_fact:
+        ansible_python_interpreter: "{{ python_detectado.stdout | trim }}"
+      when: "'SIN_PYTHON_COMPATIBLE' not in python_detectado.stdout"
+
+    - name: Informar host sin Python compatible
+      ansible.builtin.debug:
+        msg: "SIN_PYTHON_COMPATIBLE - Se generara assessment RAW extendido de solo lectura"
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Recopilar assessment extendido sin Python
+      ansible.builtin.raw: |
+        export LC_ALL=C
+
+        run_limited() {
+          SEC="$1"
+          shift
+          if command -v timeout >/dev/null 2>&1; then
+            timeout "${SEC}s" "$@"
+            RC=$?
+            if [ "$RC" -eq 124 ]; then
+              echo "TIMEOUT_${SEC}s"
+            fi
+            return "$RC"
+          else
+            "$@"
+          fi
+        }
+
+        echo "===== HOSTNAME ====="
+        hostname 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== SISTEMA OPERATIVO ====="
+        cat /etc/os-release 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== KERNEL EN EJECUCION ====="
+        uname -r 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== ARQUITECTURA ====="
+        uname -m 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== UPTIME ====="
+        uptime 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== ESPACIO ====="
+        df -P -x tmpfs -x devtmpfs 2>/dev/null || df -P 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== MEMORIA ====="
+        free -m 2>/dev/null || echo "NO_DETERMINADO"
+        echo
+
+        echo "===== SERVICIOS FALLIDOS ====="
+        if command -v systemctl >/dev/null 2>&1; then
+          FAILED_SERVICES="$(run_limited 15 systemctl --failed --no-legend --no-pager 2>/dev/null)"
+          if [ -n "$FAILED_SERVICES" ]; then
+            printf '%s\n' "$FAILED_SERVICES"
+          else
+            echo "NINGUNO"
+          fi
+        else
+          echo "NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== PYTHON DISPONIBLE ====="
+        for PY in /usr/bin/python3 /usr/bin/python2.7 /usr/bin/python; do
+          if [ -x "$PY" ]; then
+            printf '%s: ' "$PY"
+            "$PY" --version 2>&1 || true
+          fi
+        done
+        echo
+
+        echo "===== GESTOR DE PAQUETES ====="
+        if command -v dnf >/dev/null 2>&1; then
+          echo "DNF"
+          dnf --version 2>/dev/null | head -1 || true
+        elif command -v yum >/dev/null 2>&1; then
+          echo "YUM"
+          yum --version 2>/dev/null | head -1 || true
+        elif command -v zypper >/dev/null 2>&1; then
+          echo "ZYPPER"
+          zypper --version 2>/dev/null | head -1 || true
+        else
+          echo "NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== REPOSITORIOS CONFIGURADOS/CACHE ====="
+        if command -v dnf >/dev/null 2>&1; then
+          run_limited 45 dnf -C repolist 2>&1 || true
+        elif command -v yum >/dev/null 2>&1; then
+          run_limited 45 yum -C repolist 2>&1 || true
+        elif command -v zypper >/dev/null 2>&1; then
+          run_limited 45 zypper --no-refresh lr -u 2>&1 || true
+        else
+          echo "NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== PAQUETES ACTUALIZABLES - SOLO CACHE ====="
+        if command -v dnf >/dev/null 2>&1; then
+          run_limited 45 dnf -C -q check-update 2>&1 | head -200
+        elif command -v yum >/dev/null 2>&1; then
+          run_limited 45 yum -C -q check-update 2>&1 | head -200
+        elif command -v zypper >/dev/null 2>&1; then
+          run_limited 45 zypper --no-refresh lu 2>&1 | head -200
+        else
+          echo "NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== ACTUALIZACIONES DE SEGURIDAD - SOLO CACHE ====="
+        if command -v dnf >/dev/null 2>&1; then
+          run_limited 45 dnf -C -q updateinfo list --security available 2>&1 | head -200
+        elif command -v yum >/dev/null 2>&1; then
+          run_limited 45 yum -C -q updateinfo list security available 2>&1 | head -200
+        elif command -v zypper >/dev/null 2>&1; then
+          run_limited 45 zypper --no-refresh lp --category security 2>&1 | head -200
+        else
+          echo "NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== KERNELS INSTALADOS ====="
+        if command -v rpm >/dev/null 2>&1; then
+          run_limited 15 rpm -qa 'kernel*' 2>/dev/null | sort || true
+        else
+          echo "NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== ESTADO DE REINICIO ====="
+        if command -v needs-restarting >/dev/null 2>&1; then
+          if command -v timeout >/dev/null 2>&1; then
+            timeout 30s needs-restarting -r 2>&1
+            RC=$?
+            if [ "$RC" -eq 124 ]; then
+              echo "TIMEOUT_30s"
+            fi
+          else
+            needs-restarting -r 2>&1
+            RC=$?
+          fi
+          echo "needs-restarting RC=$RC"
+          if [ "$RC" -eq 0 ]; then
+            echo "REBOOT_REQUIRED=NO"
+          elif [ "$RC" -eq 1 ]; then
+            echo "REBOOT_REQUIRED=SI"
+          else
+            echo "REBOOT_REQUIRED=NO_DETERMINADO"
+          fi
+        else
+          RUNNING_KERNEL="$(uname -r 2>/dev/null)"
+          echo "Kernel ejecutandose: ${RUNNING_KERNEL:-NO_DETERMINADO}"
+          echo "needs-restarting no disponible"
+          echo "REBOOT_REQUIRED=NO_DETERMINADO"
+        fi
+        echo
+
+        echo "===== TREND MICRO - PAQUETES ====="
+        if command -v rpm >/dev/null 2>&1; then
+          TREND_RPM="$(run_limited 15 rpm -qa 2>/dev/null | grep -Ei 'trend|deep.?security|ds[-_]?agent|serverprotect' || true)"
+          if [ -n "$TREND_RPM" ]; then
+            printf '%s\n' "$TREND_RPM"
+          else
+            echo "NO_DETECTADO_EN_RPM"
+          fi
+        else
+          echo "RPM_NO_DISPONIBLE"
+        fi
+        echo
+
+        echo "===== TREND MICRO - PROCESOS ====="
+        TREND_PS="$(run_limited 10 ps -ef 2>/dev/null \
+          | grep -Ei '[d]s_agent|[d]s-am|[t]rend|[s]erverprotect' \
+          | grep -Ev 'bash -c export LC_ALL=C|assessment extendido|run_limited' \
+          || true)"
+        if [ -n "$TREND_PS" ]; then
+          printf '%s\n' "$TREND_PS"
+        else
+          echo "NO_DETECTADO_EN_PROCESOS"
+        fi
+        echo
+
+        echo "===== TREND MICRO - SERVICIOS ====="
+        if command -v systemctl >/dev/null 2>&1; then
+          TREND_SVC="$(run_limited 15 systemctl list-units --type=service --all --no-pager 2>/dev/null \
+            | grep -Ei 'trend|ds[-_]?agent|deep.?security|serverprotect' \
+            || true)"
+          if [ -n "$TREND_SVC" ]; then
+            printf '%s\n' "$TREND_SVC"
+          else
+            echo "NO_DETECTADO_EN_SERVICIOS"
+          fi
+        else
+          echo "SYSTEMCTL_NO_DISPONIBLE"
+        fi
+        echo
+
+        echo "===== FIN ASSESSMENT RAW ====="
+      register: assessment_raw_sin_python
+      changed_when: false
+      failed_when: false
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Timestamp para host sin Python
+      ansible.builtin.set_fact:
+        assessment_timestamp_sin_python: "{{ lookup('pipe', 'date +%Y%m%d_%H%M%S') }}"
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Construir reporte parcial para host sin Python
+      ansible.builtin.set_fact:
+        assessment_report_sin_python: |
+          ================================================================
+          ASSESSMENT PRE-ACTUALIZACION - LINUX
+          ================================================================
+          Fecha:                    {{ lookup('pipe', 'date --iso-8601=seconds') }}
+          Nombre original:          {{ nombre_fuente | default(inventory_hostname) }}
+          Host inventario:          {{ inventory_hostname }}
+          IP Ansible:               {{ ansible_host | default('N/D') }}
+          Nube:                     {{ nube | default('N/D') }}
+          Cliente:                  {{ cliente | default('N/D') }}
+
+          ESTADO DE CONECTIVIDAD
+          ----------------------------------------------------------------
+          SSH:                      OK
+          PYTHON COMPATIBLE:        NO
+
+          RESULTADO
+          ----------------------------------------------------------------
+          RESULTADO GENERAL:        ASSESSMENT RAW EXTENDIDO
+          ACTUALIZACION SO/PAQUETES: EVALUACION MEDIANTE CACHE LOCAL
+          ACTUALIZACION KERNEL:     EVALUACION MEDIANTE RAW
+          TREND MICRO:              EVALUACION MEDIANTE RAW
+          MOTIVO:                   SIN_PYTHON_COMPATIBLE
+
+          INFORMACION RECOPILADA MEDIANTE RAW
+          ----------------------------------------------------------------
+          {{ assessment_raw_sin_python.stdout | default('SIN INFORMACION DISPONIBLE') }}
+
+          ACCION REQUERIDA
+          ----------------------------------------------------------------
+          El host fue evaluado mediante comandos RAW de solo lectura.
+          Validar Python compatible antes de ejecutar automatizaciones que
+          requieran modulos estandar de Ansible.
+
+          ================================================================
+          EL ASSESSMENT NO INSTALO PARCHES NI REINICIO EL SERVIDOR
+          ================================================================
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Publicar assessment parcial como artifact de AAP
+      ansible.builtin.set_stats:
+        data:
+          assessment:
+            "{{ inventory_hostname }}":
+              status: "ASSESSMENT PARCIAL"
+              reason: "SIN_PYTHON_COMPATIBLE"
+              connectivity: "OK"
+              report: "{{ assessment_report_sin_python }}"
+        aggregate: true
+        per_host: false
+      changed_when: false
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Crear carpeta de reportes para host sin Python
+      ansible.builtin.file:
+        path: "{{ assessment_root }}/linux"
+        state: directory
+        mode: "0750"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Guardar reporte parcial para host sin Python
+      ansible.builtin.copy:
+        content: "{{ assessment_report_sin_python }}"
+        dest: "{{ assessment_root }}/linux/{{ nombre_fuente | default(inventory_hostname) | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ ansible_host | default('N_D') | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ assessment_timestamp_sin_python }}.txt"
+        mode: "0640"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Construir resumen operativo para host sin Python
+      ansible.builtin.set_fact:
+        operations_report_sin_python: |
+          ================================================================
+          ASSESSMENT PRE-ACTUALIZACION - RESUMEN OPERATIVO
+          ================================================================
+          Fecha:                    {{ lookup('pipe', 'TZ=America/Mexico_City date +%Y-%m-%dT%H:%M:%S') }} (America/Mexico_City)
+          Nombre:                   {{ nombre_fuente | default(inventory_hostname) }}
+          IP:                       {{ ansible_host | default('N/D') }}
+          Cliente:                  {{ cliente | default('N/D') }}
+          Nube:                     {{ nube | default('N/D') }}
+
+          VALIDACION
+          ----------------------------------------------------------------
+          SSH:                      OK
+          Python compatible:        NO
+          Metodo assessment:        RAW / CACHE LOCAL
+          SO/Paquetes:              EVALUADOS MEDIANTE CACHE LOCAL
+          Kernel:                   EVALUADO MEDIANTE RAW
+          Trend Micro:              EVALUADO MEDIANTE RAW
+
+          RESULTADO
+          ----------------------------------------------------------------
+          ESTADO GENERAL:           ASSESSMENT PARCIAL
+
+          Observaciones:
+          - El servidor fue evaluado mediante comandos RAW de solo lectura.
+          - Existe informacion tecnica de actualizaciones, seguridad y kernel
+            en el reporte tecnico asociado.
+          - Validar Python compatible antes de ejecutar automatizaciones que
+            requieran modulos estandar de Ansible.
+
+          ================================================================
+          EL ASSESSMENT NO INSTALO PARCHES NI REINICIO EL SERVIDOR
+          ================================================================
+      changed_when: false
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Guardar resumen operativo para host sin Python
+      ansible.builtin.copy:
+        content: "{{ operations_report_sin_python }}"
+        dest: "{{ assessment_root }}/linux/{{ nombre_fuente | default(inventory_hostname) | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ ansible_host | default('N_D') | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ assessment_timestamp_sin_python }}_OPERACION.txt"
+        mode: "0640"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Finalizar host sin Python compatible sin afectar los demas
+      ansible.builtin.meta: end_host
+      when: "'SIN_PYTHON_COMPATIBLE' in python_detectado.stdout"
+
+    - name: Obtener facts con Python detectado
+      ansible.builtin.setup:
+
+  tasks:
+    - name: Timestamp del assessment
+      ansible.builtin.set_fact:
+        assessment_timestamp: "{{ lookup('pipe', 'TZ=America/Mexico_City date +%Y%m%d_%H%M%S') }}"
+      changed_when: false
+
+    - name: Obtener FQDN
+      ansible.builtin.command: hostname -f
+      register: fqdn_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Obtener uptime
+      ansible.builtin.command: uptime -p
+      register: uptime_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Obtener carga
+      ansible.builtin.command: cat /proc/loadavg
+      register: load_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Revisar espacio en filesystem
+      ansible.builtin.shell: |
+        set -o pipefail
+        df -P -x tmpfs -x devtmpfs 2>/dev/null || df -P
+      args:
+        executable: /bin/bash
+      register: df_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Filesystems en advertencia
+      ansible.builtin.shell: |
+        set -o pipefail
+        df -P -x tmpfs -x devtmpfs 2>/dev/null | awk 'NR>1 {gsub("%","",$5); if ($5 >= {{ disk_warn_pct }}) print $0}'
+      args:
+        executable: /bin/bash
+      register: disk_warn_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Filesystems críticos
+      ansible.builtin.shell: |
+        set -o pipefail
+        df -P -x tmpfs -x devtmpfs 2>/dev/null | awk 'NR>1 {gsub("%","",$5); if ($5 >= {{ disk_critical_pct }}) print $0}'
+      args:
+        executable: /bin/bash
+      register: disk_critical_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Revisar servicios fallidos
+      ansible.builtin.command: systemctl --failed --no-legend --no-pager
+      register: failed_services_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Detectar Trend Micro Deep Security Agent
+      ansible.builtin.shell: |
+        if systemctl list-unit-files 2>/dev/null | grep -q '^ds_agent\.service'; then
+          echo INSTALADO
+        elif pgrep -x ds_agent >/dev/null 2>&1; then
+          echo INSTALADO
+        elif rpm -q ds_agent >/dev/null 2>&1; then
+          echo INSTALADO
+        elif dpkg-query -W ds-agent >/dev/null 2>&1; then
+          echo INSTALADO
+        else
+          echo NO_DETECTADO
+        fi
+      args:
+        executable: /bin/bash
+      register: trend_detect_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Obtener estado de Trend
+      ansible.builtin.shell: |
+        systemctl is-active ds_agent 2>/dev/null || pgrep -x ds_agent >/dev/null 2>&1 && echo active || true
+      args:
+        executable: /bin/bash
+      register: trend_status_cmd
+      changed_when: false
+      failed_when: false
+      when: "'INSTALADO' in trend_detect_cmd.stdout"
+
+    - name: Obtener versión de Trend
+      ansible.builtin.shell: |
+        if command -v rpm >/dev/null 2>&1 && rpm -q ds_agent >/dev/null 2>&1; then
+          rpm -q ds_agent
+        elif command -v dpkg-query >/dev/null 2>&1 && dpkg-query -W ds-agent >/dev/null 2>&1; then
+          dpkg-query -W -f='${Package} ${Version}\n' ds-agent
+        elif [ -x /opt/ds_agent/dsa_query ]; then
+          /opt/ds_agent/dsa_query -c GetVersion 2>/dev/null || true
+        else
+          echo VERSION_NO_DETERMINADA
+        fi
+      args:
+        executable: /bin/bash
+      register: trend_version_cmd
+      changed_when: false
+      failed_when: false
+      when: "'INSTALADO' in trend_detect_cmd.stdout"
+
+    # ---------- RHEL / Rocky / Alma / Oracle ----------
+    - name: RHEL family - listar actualizaciones
+      ansible.builtin.shell: |
+        if ! command -v timeout >/dev/null 2>&1; then
+          echo "NO_DETERMINADO: timeout no disponible"
+        elif command -v dnf >/dev/null 2>&1; then
+          timeout 45s dnf -q check-update
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_45s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        else
+          timeout 45s yum -q check-update
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_45s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        fi
+      args:
+        executable: /bin/bash
+      register: rhel_updates_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "RedHat"
+
+    - name: RHEL family - listar actualizaciones de seguridad
+      ansible.builtin.shell: |
+        if ! command -v timeout >/dev/null 2>&1; then
+          echo "NO_DETERMINADO: timeout no disponible"
+        elif command -v dnf >/dev/null 2>&1; then
+          timeout 45s dnf -q updateinfo list --security
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_45s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        else
+          timeout 45s yum -q updateinfo list security
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_45s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        fi
+      args:
+        executable: /bin/bash
+      register: rhel_security_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "RedHat"
+
+    - name: RHEL family - repos habilitados
+      ansible.builtin.shell: |
+        if ! command -v timeout >/dev/null 2>&1; then
+          echo "NO_DETERMINADO: timeout no disponible"
+        elif command -v dnf >/dev/null 2>&1; then
+          timeout 30s dnf repolist --enabled
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_30s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        else
+          timeout 30s yum repolist enabled
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_30s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        fi
+      args:
+        executable: /bin/bash
+      register: rhel_repos_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "RedHat"
+
+    - name: RHEL family - kernel disponible
+      ansible.builtin.shell: |
+        if ! command -v timeout >/dev/null 2>&1; then
+          echo "NO_DETERMINADO: timeout no disponible"
+        elif command -v dnf >/dev/null 2>&1; then
+          timeout 45s dnf -q check-update kernel
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_45s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        else
+          timeout 45s yum -q check-update kernel
+          RC=$?
+          if [ "$RC" -eq 124 ]; then
+            echo "TIMEOUT_45s"
+          elif [ "$RC" -ne 0 ] && [ "$RC" -ne 100 ]; then
+            echo "CONSULTA_ERROR_RC=$RC"
+          fi
+        fi
+      args:
+        executable: /bin/bash
+      register: rhel_kernel_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "RedHat"
+
+    # ---------- SUSE ----------
+    - name: SUSE - listar actualizaciones
+      ansible.builtin.command: zypper --non-interactive list-updates
+      register: suse_updates_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Suse"
+
+    - name: SUSE - listar parches
+      ansible.builtin.command: zypper --non-interactive list-patches
+      register: suse_security_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Suse"
+
+    - name: SUSE - repositorios
+      ansible.builtin.command: zypper lr
+      register: suse_repos_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Suse"
+
+    - name: SUSE - kernel disponible
+      ansible.builtin.command: zypper --non-interactive list-updates -t package kernel-default
+      register: suse_kernel_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Suse"
+
+    # ---------- Debian / Ubuntu ----------
+    - name: Debian family - listar actualizaciones usando metadata local
+      ansible.builtin.shell: |
+        apt list --upgradable 2>/dev/null
+      args:
+        executable: /bin/bash
+      register: deb_updates_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Debian"
+
+    - name: Debian family - repositorios configurados
+      ansible.builtin.shell: |
+        grep -RhvE '^\s*(#|$)' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: deb_repos_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Debian"
+
+    - name: Debian family - kernel disponible
+      ansible.builtin.shell: |
+        apt list --upgradable 2>/dev/null | grep -E 'linux-(image|headers)' || true
+      args:
+        executable: /bin/bash
+      register: deb_kernel_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Debian"
+
+    - name: Debian family - metadata APT
+      ansible.builtin.shell: |
+        if [ -e /var/lib/apt/lists ]; then
+          stat -c '%y' /var/lib/apt/lists 2>/dev/null || true
+        fi
+      args:
+        executable: /bin/bash
+      register: deb_metadata_cmd
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == "Debian"
+
+    # ---------- Reboot pendiente ----------
+    - name: Revisar reboot requerido
+      ansible.builtin.shell: |
+        if [ -f /var/run/reboot-required ]; then
+          echo SI
+        elif command -v needs-restarting >/dev/null 2>&1; then
+          needs-restarting -r >/dev/null 2>&1
+          rc=$?
+          if [ "$rc" -eq 1 ]; then
+            echo SI
+          elif [ "$rc" -eq 0 ]; then
+            echo NO
+          else
+            echo NO_DETERMINADO
+          fi
+        else
+          echo NO_DETERMINADO
+        fi
+      args:
+        executable: /bin/bash
+      register: reboot_cmd
+      changed_when: false
+      failed_when: false
+
+    # ---------- Normalización ----------
+    - name: Normalizar resultados de paquetes
+      ansible.builtin.set_fact:
+        assessment_updates: >-
+          {{
+            rhel_updates_cmd.stdout | default('')
+            if ansible_os_family == 'RedHat'
+            else suse_updates_cmd.stdout | default('')
+            if ansible_os_family == 'Suse'
+            else deb_updates_cmd.stdout | default('')
+            if ansible_os_family == 'Debian'
+            else 'SO NO SOPORTADO POR ESTA VERSION DEL ASSESSMENT'
+          }}
+        assessment_security: >-
+          {{
+            rhel_security_cmd.stdout | default('')
+            if ansible_os_family == 'RedHat'
+            else suse_security_cmd.stdout | default('')
+            if ansible_os_family == 'Suse'
+            else 'NO DETERMINADO SIN REFRESCAR METADATA APT'
+            if ansible_os_family == 'Debian'
+            else 'NO DETERMINADO'
+          }}
+        assessment_repos: >-
+          {{
+            rhel_repos_cmd.stdout | default('')
+            if ansible_os_family == 'RedHat'
+            else suse_repos_cmd.stdout | default('')
+            if ansible_os_family == 'Suse'
+            else deb_repos_cmd.stdout | default('')
+            if ansible_os_family == 'Debian'
+            else 'NO DETERMINADO'
+          }}
+        assessment_kernel_available: >-
+          {{
+            rhel_kernel_cmd.stdout | default('')
+            if ansible_os_family == 'RedHat'
+            else suse_kernel_cmd.stdout | default('')
+            if ansible_os_family == 'Suse'
+            else deb_kernel_cmd.stdout | default('')
+            if ansible_os_family == 'Debian'
+            else 'NO DETERMINADO'
+          }}
+      changed_when: false
+
+    - name: Consolidar mensajes de metadata SUSE
+      ansible.builtin.set_fact:
+        suse_metadata_text: >-
+          {{
+            (suse_updates_cmd.stdout | default('')) ~ ' ' ~
+            (suse_updates_cmd.stderr | default('')) ~ ' ' ~
+            (suse_security_cmd.stdout | default('')) ~ ' ' ~
+            (suse_security_cmd.stderr | default(''))
+          }}
+      changed_when: false
+      when: ansible_os_family == "Suse"
+
+    - name: Evaluar estado de metadata SUSE
+      ansible.builtin.set_fact:
+        suse_metadata_status: >-
+          {{
+            'ADVERTENCIA'
+            if (
+              'out-of-date' in (suse_metadata_text | lower)
+              or 'metadata cache needs to be built' in (suse_metadata_text | lower)
+              or 'disabling repository' in (suse_metadata_text | lower)
+              or 'permission to access' in (suse_metadata_text | lower)
+              or 'permission denied' in (suse_metadata_text | lower)
+              or 'skipping repository' in (suse_metadata_text | lower)
+              or 'repositories have not been refreshed because of an error' in (suse_metadata_text | lower)
+              or 'problem retrieving files from' in (suse_metadata_text | lower)
+            )
+            else 'OK'
+          }}
+      changed_when: false
+      when: ansible_os_family == "Suse"
+
+    - name: Contar actualizaciones detectadas
+      ansible.builtin.set_fact:
+        updates_pending_count: >-
+          {{
+            (rhel_updates_cmd.stdout_lines | default([]) | map('trim') | reject('equalto', '') | list | length)
+            if ansible_os_family == 'RedHat'
+            else (deb_updates_cmd.stdout_lines | default([]) | reject('match', '^Listing') | reject('equalto', '') | list | length)
+            if ansible_os_family == 'Debian' and deb_updates_cmd.rc | default(1) == 0
+            else 'N/D'
+          }}
+        patches_pending_count: >-
+          {{
+            ((suse_security_cmd.stdout | default('')) | regex_findall('([0-9]+) patches needed') | first | default('N/D', true))
+            if ansible_os_family == 'Suse'
+            else 'NO APLICA'
+            if ansible_os_family == 'RedHat'
+            else 'N/D'
+          }}
+        security_pending_count: >-
+          {{
+            ((suse_security_cmd.stdout | default('')) | regex_findall('([0-9]+) security patches') | first | default('N/D', true))
+            if ansible_os_family == 'Suse'
+            else (rhel_security_cmd.stdout_lines | default([]) | select('match', '^(RHSA|ALAS|ELSA|ALSA|RLSA|CESA)-') | list | length)
+            if ansible_os_family == 'RedHat'
+            else 'N/D'
+          }}
+      changed_when: false
+
+    - name: SUSE - establecer conteo real de paquetes actualizables
+      ansible.builtin.set_fact:
+        updates_pending_count: "{{ suse_updates_cmd.stdout_lines | default([]) | select('match', '^v\\s*\\|') | list | length }}"
+      when: ansible_os_family == "Suse"
+      changed_when: false
+
+    - name: Descargar matriz oficial de kernels Trend Micro
+      ansible.builtin.uri:
+        url: https://files.trendmicro.com/products/deepsecurity/en/kernel_support_list.json
+        return_content: true
+        status_code: 200
+        timeout: 30
+      register: trend_kernel_matrix
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+      failed_when: false
+      when: '"INSTALADO" in trend_detect_cmd.stdout'
+
+    - name: Determinar plataforma Trend Micro
+      ansible.builtin.set_fact:
+        trend_platform: "{{ 'suse15' if ansible_os_family == 'Suse' and ansible_distribution_major_version == '15' else 'NO_DETERMINADA' }}"
+        trend_arch: "{{ '64' if ansible_architecture == 'x86_64' else 'NO_DETERMINADA' }}"
+      changed_when: false
+      when: '"INSTALADO" in trend_detect_cmd.stdout'
+
+    - name: Extraer kernels soportados por Trend Micro
+      ansible.builtin.set_fact:
+        trend_supported_kernels: "{{ trend_kernel_matrix.json.get('20.0', {}).get(trend_platform, {}).get(trend_arch, []) }}"
+      changed_when: false
+      when:
+        - '"INSTALADO" in trend_detect_cmd.stdout'
+        - trend_kernel_matrix is defined
+        - trend_kernel_matrix.json is defined
+        - trend_platform != 'NO_DETERMINADA'
+        - trend_arch != 'NO_DETERMINADA'
+
+    - name: Determinar estados de assessment
+
+      ansible.builtin.set_fact:
+        disk_status: "{{ 'CRITICO' if (disk_critical_cmd.stdout | trim | length > 0) else ('ADVERTENCIA' if (disk_warn_cmd.stdout | trim | length > 0) else 'OK') }}"
+        services_status: "{{ 'ADVERTENCIA' if (failed_services_cmd.stdout | trim | length > 0) else 'OK' }}"
+        trend_detected: "{{ 'SI' if ('INSTALADO' in trend_detect_cmd.stdout) else 'NO' }}"
+        trend_kernel_validation: "{{ 'COMPATIBLE' if ('INSTALADO' in trend_detect_cmd.stdout and trend_supported_kernels is defined and ansible_kernel in trend_supported_kernels) else 'NO_ENCONTRADO_EN_MATRIZ' if ('INSTALADO' in trend_detect_cmd.stdout and trend_supported_kernels is defined) else 'VALIDACION_NO_DISPONIBLE' if ('INSTALADO' in trend_detect_cmd.stdout) else 'NO_APLICA' }}"
+      changed_when: false
+
+    - name: Determinar resultado general
+      ansible.builtin.set_fact:
+        assessment_status: >-
+          {{
+            'NO APTO'
+            if disk_status == 'CRITICO'
+            else 'APTO CON ADVERTENCIAS'
+            if (
+              disk_status == 'ADVERTENCIA'
+              or services_status == 'ADVERTENCIA'
+              or df_cmd.rc | default(1) != 0
+              or failed_services_cmd.rc | default(1) != 0
+              or reboot_cmd.stdout | trim in ['SI', 'NO_DETERMINADO']
+              or (
+                ansible_os_family == 'Suse'
+                and (
+                  suse_updates_cmd.rc | default(1) != 0
+                  or suse_security_cmd.rc | default(1) != 0
+                  or patches_pending_count | string == 'N/D'
+                )
+              )
+              or (ansible_os_family == 'Debian' and deb_updates_cmd.rc | default(1) != 0)
+              or (
+                ansible_os_family == 'RedHat'
+                and (
+                  'TIMEOUT_' in (assessment_updates | default(''))
+                  or 'NO_DETERMINADO' in (assessment_updates | default(''))
+                  or 'TIMEOUT_' in (assessment_security | default(''))
+                  or 'CONSULTA_ERROR_RC=' in (assessment_updates | default(''))
+                  or 'CONSULTA_ERROR_RC=' in (assessment_security | default(''))
+                )
+              )
+              or trend_kernel_validation not in ['COMPATIBLE', 'NO_APLICA']
+              or (
+                ansible_os_family == 'Suse'
+                and (suse_metadata_status | default('OK')) != 'OK'
+              )
+            )
+            else 'APTO'
+          }}
+      changed_when: false
+
+    - name: Construir reporte Linux
+      ansible.builtin.set_fact:
+        assessment_report: |
+          ================================================================
+          ASSESSMENT PRE-ACTUALIZACION - LINUX
+          ================================================================
+          Fecha:                    {{ lookup('pipe', 'TZ=America/Mexico_City date +%Y-%m-%dT%H:%M:%S') }} (America/Mexico_City)
+          Nombre original:          {{ nombre_fuente | default(inventory_hostname) }}
+          Host inventario:          {{ inventory_hostname }}
+          Hostname:                 {{ ansible_hostname | default('N/D') }}
+          FQDN:                     {{ fqdn_cmd.stdout | default('', true) | trim if (fqdn_cmd.stdout | default('') | trim | length > 0) else (ansible_fqdn | default(ansible_hostname | default('N/D'), true)) }}
+          IP Ansible:               {{ ansible_host | default('N/D') }}
+          Nube:                     {{ nube | default('N/D') }}
+          Cliente:                  {{ cliente | default('N/D') }}
+
+          SISTEMA
+          ----------------------------------------------------------------
+          Distribucion:             {{ ansible_distribution | default('N/D') }}
+          Version:                  {{ ansible_distribution_version | default('N/D') }}
+          Familia:                  {{ ansible_os_family | default('N/D') }}
+          Arquitectura:             {{ ansible_architecture | default('N/D') }}
+          Kernel actual:            {{ ansible_kernel | default('N/D') }}
+          Virtualizacion:           {{ ansible_virtualization_type | default('N/D') }}
+          Uptime:                   {{ uptime_cmd.stdout | default('', true) | trim if (uptime_cmd.stdout | default('') | trim | length > 0) else ((ansible_uptime_seconds | default(0) | int // 86400) | string + ' dias') }}
+
+          RECURSOS
+          ----------------------------------------------------------------
+          vCPU:                     {{ ansible_processor_vcpus | default('N/D') }}
+          RAM MB:                   {{ ansible_memtotal_mb | default('N/D') }}
+          Load average:             {{ load_cmd.stdout | default('N/D') }}
+
+          ESPACIO
+          ----------------------------------------------------------------
+          Estado:                   {{ disk_status }}
+          Umbral advertencia:       {{ disk_warn_pct }}%
+          Umbral critico:           {{ disk_critical_pct }}%
+
+          {{ df_cmd.stdout | default('N/D') }}
+
+          SERVICIOS FALLIDOS
+          ----------------------------------------------------------------
+          Estado:                   {{ services_status }}
+          {{ failed_services_cmd.stdout | default('NINGUNO') if (failed_services_cmd.stdout | default('') | trim | length > 0) else 'NINGUNO' }}
+
+          REINICIO PENDIENTE
+          ----------------------------------------------------------------
+          {{ reboot_cmd.stdout | default('NO_DETERMINADO') }}
+
+          ACTUALIZACIONES GENERALES
+          Estado metadata repos:     {{ suse_metadata_status | default('N/A') }}
+          Paquetes actualizables:    {{ updates_pending_count | default('N/D') }}
+          Parches pendientes:        {{ patches_pending_count | default('N/D') }}
+          Parches de seguridad:      {{ security_pending_count | default('N/D') }}
+          Observacion metadata:      {{ 'SE DETECTARON ADVERTENCIAS EN UNO O MAS REPOSITORIOS. LOS VALORES REPORTADOS CORRESPONDEN A LOS REPOSITORIOS DISPONIBLES Y PODRIAN SER INCOMPLETOS.' if ansible_os_family == 'Suse' and (suse_metadata_status | default('OK')) != 'OK' else 'METADATA LOCAL UTILIZABLE PARA LA CONSULTA' if ansible_os_family == 'Suse' else 'NO APLICA' }}
+          ----------------------------------------------------------------
+          {{ assessment_updates if (assessment_updates | trim | length > 0) else 'SIN ACTUALIZACIONES REPORTADAS CON LA METADATA ACTUAL' }}
+
+          ACTUALIZACIONES DE SEGURIDAD
+          ----------------------------------------------------------------
+          {{ assessment_security if (assessment_security | trim | length > 0) else 'SIN ACTUALIZACIONES DE SEGURIDAD REPORTADAS' }}
+
+          KERNEL DISPONIBLE
+          ----------------------------------------------------------------
+          {{ assessment_kernel_available if (assessment_kernel_available | trim | length > 0) else 'SIN ACTUALIZACION DE KERNEL REPORTADA' }}
+
+          REPOSITORIOS
+          ----------------------------------------------------------------
+          {{ assessment_repos if (assessment_repos | trim | length > 0) else 'SIN INFORMACION' }}
+
+          TREND MICRO
+          ----------------------------------------------------------------
+          Agente detectado:         {{ trend_detected }}
+          Estado:                   {{ trend_status_cmd.stdout | default('NO APLICA') }}
+          Version:                  {{ trend_version_cmd.stdout | default('NO APLICA') }}
+          Validacion kernel Trend:  {{ trend_kernel_validation }}
+
+          RESULTADO
+          ----------------------------------------------------------------
+          RESULTADO GENERAL:        {{ assessment_status }}
+          ACTUALIZACION SO/PAQUETES: EVALUADA
+          ACTUALIZACION KERNEL:     {{ trend_kernel_validation if trend_detected == 'SI' else 'NO REQUIERE VALIDACION TREND' }}
+          ESPACIO:                  {{ disk_status }}
+          SERVICIOS:                {{ services_status }}
+          REBOOT PREVIO:            {{ reboot_cmd.stdout | default('NO_DETERMINADO') }}
+
+          ================================================================
+          EL ASSESSMENT NO INSTALO PARCHES NI REINICIO EL SERVIDOR
+          ================================================================
+      changed_when: false
+
+    - name: Construir resumen operativo Linux
+      ansible.builtin.set_fact:
+        operations_report: |
+          ================================================================
+          ASSESSMENT PRE-ACTUALIZACION - RESUMEN OPERATIVO
+          ================================================================
+          Fecha:                    {{ lookup('pipe', 'TZ=America/Mexico_City date +%Y-%m-%dT%H:%M:%S') }} (America/Mexico_City)
+          Nombre:                   {{ nombre_fuente | default(inventory_hostname) }}
+          Hostname:                 {{ ansible_hostname | default('N/D') }}
+          IP:                       {{ ansible_host | default('N/D') }}
+          Cliente:                  {{ cliente | default('N/D') }}
+          Nube:                     {{ nube | default('N/D') }}
+
+          SISTEMA
+          ----------------------------------------------------------------
+          Distribucion:             {{ ansible_distribution | default('N/D') }}
+          Version:                  {{ ansible_distribution_version | default('N/D') }}
+          Kernel actual:            {{ ansible_kernel | default('N/D') }}
+          Uptime:                   {{ uptime_cmd.stdout | default('', true) | trim if (uptime_cmd.stdout | default('') | trim | length > 0) else ((ansible_uptime_seconds | default(0) | int // 86400) | string + ' dias') }}
+
+          ACTUALIZACIONES
+          ----------------------------------------------------------------
+          Estado metadata repos:    {{ suse_metadata_status | default('N/A') }}
+          Paquetes actualizables:   {{ updates_pending_count | default('N/D') }}
+          Parches pendientes:       {{ patches_pending_count | default('N/D') }}
+          Parches de seguridad:     {{ security_pending_count | default('N/D') }}
+          Kernel disponible:        {{ 'NO DETERMINADO' if ('NO_DETERMINADO' in (assessment_kernel_available | default('')) or 'TIMEOUT' in (assessment_kernel_available | default(''))) else 'DETECTADA - REVISAR DETALLE TECNICO' if (assessment_kernel_available | default('') | trim | length > 0) else 'NO REPORTADA' }}
+
+          VALIDACIONES
+          ----------------------------------------------------------------
+          Espacio filesystem:       {{ disk_status }}
+          Servicios:                {{ services_status }}
+          Reboot pendiente:         {{ reboot_cmd.stdout | default('NO_DETERMINADO') }}
+          Trend Micro:              {{ trend_detected }}
+          Validacion kernel Trend:  {{ trend_kernel_validation }}
+
+          RESULTADO
+          ----------------------------------------------------------------
+          ESTADO GENERAL:           {{ assessment_status }}
+
+          Observaciones:
+          {% if ansible_os_family == 'Suse' and (suse_metadata_status | default('OK')) != 'OK' %}
+          - Se detectaron advertencias en uno o mas repositorios; los valores reportados podrian ser incompletos.
+          {% endif %}
+          {% if security_pending_count | default(0) | int > 0 %}
+          - Existen {{ security_pending_count }} parches de seguridad pendientes.
+          {% endif %}
+          {% if ansible_os_family == 'Suse' and (suse_metadata_status | default('OK')) != 'OK' %}
+          - La validacion de kernel puede estar limitada por advertencias en repositorios; validar antes de remediar.
+          {% elif 'NO_DETERMINADO' in (assessment_kernel_available | default('')) or 'TIMEOUT' in (assessment_kernel_available | default('')) %}
+          - No fue posible determinar de forma confiable la disponibilidad de kernel.
+          {% elif assessment_kernel_available | default('') | trim | length > 0 %}
+          - La consulta reporta kernel disponible; revisar detalle tecnico antes de remediar.
+          {% endif %}
+          {% if trend_detected == 'SI' %}
+          - Trend Micro detectado. Validacion kernel: {{ trend_kernel_validation }}.
+          {% endif %}
+          {% if reboot_cmd.stdout | default('NO') | trim == 'SI' %}
+          - El servidor presenta reboot pendiente.
+          {% endif %}
+          {% if disk_status != 'OK' %}
+          - Revisar espacio en filesystem: {{ disk_status }}.
+          {% endif %}
+          {% if services_status != 'OK' %}
+          - Se detectaron servicios fallidos: {{ services_status }}.
+          {% endif %}
+          {% if assessment_status == 'APTO' %}
+          - Sin bloqueos detectados por el assessment.
+          {% endif %}
+
+          ================================================================
+          EL ASSESSMENT NO INSTALO PARCHES NI REINICIO EL SERVIDOR
+          ================================================================
+      changed_when: false
+
+    - name: Publicar reporte como artifact de AAP
+      ansible.builtin.set_stats:
+        data:
+          assessment:
+            "{{ inventory_hostname }}":
+              status: "{{ assessment_status }}"
+              os: "{{ ansible_distribution | default('N/D') }}"
+              version: "{{ ansible_distribution_version | default('N/D') }}"
+              kernel: "{{ ansible_kernel | default('N/D') }}"
+              reboot: "{{ reboot_cmd.stdout | default('NO_DETERMINADO') }}"
+              disk: "{{ disk_status }}"
+              trend_detected: "{{ trend_detected }}"
+              trend_kernel_validation: "{{ trend_kernel_validation }}"
+              report: "{{ assessment_report }}"
+        aggregate: true
+        per_host: false
+      changed_when: false
+
+    - name: Crear carpeta temporal de reportes en controller
+      ansible.builtin.file:
+        path: "{{ assessment_root }}/linux"
+        state: directory
+        mode: "0750"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      run_once: false
+      changed_when: false
+
+    - name: Guardar reporte temporal en controller
+      ansible.builtin.copy:
+        content: "{{ assessment_report }}"
+        dest: "{{ assessment_root }}/linux/{{ nombre_fuente | default(inventory_hostname) | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ ansible_host | default('N_D') | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ assessment_timestamp }}.txt"
+        mode: "0640"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+
+    - name: Guardar resumen operativo Linux en controller
+      ansible.builtin.copy:
+        content: "{{ operations_report }}"
+        dest: "{{ assessment_root }}/linux/{{ nombre_fuente | default(inventory_hostname) | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ ansible_host | default('N_D') | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ assessment_timestamp }}_OPERACION.txt"
+        mode: "0640"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+
+
+- name: Assessment Windows
+  hosts: windows
+  gather_facts: false
+  vars:
+    disk_warn_pct: 85
+    disk_critical_pct: 95
+    assessment_root: "/viko-reportes/TXT/assessment"
+
+  tasks:
+    - name: Cargar acceso Windows desde Vault antes de conectar
+      ansible.builtin.include_tasks: tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Exigir registro Vault con contraseña para Windows
+      ansible.builtin.assert:
+        that:
+          - _viko_access.mode == 'password'
+          - _viko_access.family == 'windows'
+        fail_msg: "El alias requiere un acceso distinto; revisar su registro antes de ejecutar."
+      no_log: true
+
+    - name: Recopilar facts Windows después de asignar acceso
+      ansible.windows.setup:
+
+    - name: Timestamp del assessment Windows
+      ansible.builtin.set_fact:
+        assessment_timestamp: "{{ lookup('pipe', 'TZ=America/Mexico_City date +%Y%m%d_%H%M%S') }}"
+      changed_when: false
+
+    - name: Obtener hostname y dominio
+      ansible.windows.win_shell: |
+        $cs = Get-CimInstance Win32_ComputerSystem
+        if ($cs.PartOfDomain -and $cs.Domain) {
+          "$($cs.Name).$($cs.Domain)"
+        }
+        else {
+          $cs.Name
+        }
+      register: windows_fqdn
+      changed_when: false
+      failed_when: false
+
+    - name: Obtener uptime Windows
+      ansible.windows.win_shell: |
+        $os = Get-CimInstance Win32_OperatingSystem
+        $uptime = (Get-Date) - $os.LastBootUpTime
+        "{0} dias {1} horas {2} minutos" -f $uptime.Days,$uptime.Hours,$uptime.Minutes
+      register: windows_uptime
+      changed_when: false
+      failed_when: false
+
+    - name: Obtener discos Windows
+      ansible.windows.win_shell: |
+        Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" |
+        ForEach-Object {
+          $used = if ($_.Size -gt 0) { [math]::Round((($_.Size-$_.FreeSpace)/$_.Size)*100,2) } else { 0 }
+          "{0} SizeGB={1} FreeGB={2} UsedPct={3}" -f $_.DeviceID,
+          [math]::Round($_.Size/1GB,2),
+          [math]::Round($_.FreeSpace/1GB,2),
+          $used
+        }
+      register: windows_disks
+      changed_when: false
+      failed_when: false
+
+    - name: Detectar discos en advertencia
+      ansible.windows.win_shell: |
+        $warn={{ disk_warn_pct }}
+        Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" |
+        ForEach-Object {
+          if ($_.Size -gt 0) {
+            $used = [math]::Round((($_.Size-$_.FreeSpace)/$_.Size)*100,2)
+            if ($used -ge $warn) {
+              "{0} {1}%" -f $_.DeviceID,$used
+            }
+          }
+        }
+      register: windows_disk_warn
+      changed_when: false
+      failed_when: false
+
+    - name: Detectar discos criticos
+      ansible.windows.win_shell: |
+        $crit={{ disk_critical_pct }}
+        Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" |
+        ForEach-Object {
+          if ($_.Size -gt 0) {
+            $used = [math]::Round((($_.Size-$_.FreeSpace)/$_.Size)*100,2)
+            if ($used -ge $crit) {
+              "{0} {1}%" -f $_.DeviceID,$used
+            }
+          }
+        }
+      register: windows_disk_critical
+      changed_when: false
+      failed_when: false
+
+    - name: Detectar servicios automaticos detenidos
+      ansible.windows.win_shell: |
+        Get-CimInstance Win32_Service |
+        Where-Object { $_.StartMode -eq 'Auto' -and $_.State -ne 'Running' } |
+        Select-Object -ExpandProperty Name
+      register: windows_failed_services
+      changed_when: false
+      failed_when: false
+
+    - name: Detectar reboot pendiente
+      ansible.windows.win_shell: |
+        $pending = $false
+
+        if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
+          $pending = $true
+        }
+
+        if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {
+          $pending = $true
+        }
+
+        $sm = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue
+        if ($sm.PendingFileRenameOperations) {
+          $pending = $true
+        }
+
+        if ($pending) { 'SI' } else { 'NO' }
+      register: windows_reboot
+      changed_when: false
+      failed_when: false
+
+    - name: Consultar Windows Update
+      ansible.windows.win_shell: |
+        try {
+          $session = New-Object -ComObject Microsoft.Update.Session
+          $searcher = $session.CreateUpdateSearcher()
+          $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+
+          Write-Output "WU_STATUS=OK"
+
+          foreach ($update in $result.Updates) {
+            $kb = if ($update.KBArticleIDs.Count -gt 0) {
+              "KB" + ($update.KBArticleIDs -join ",KB")
+            }
+            else {
+              "SIN_KB"
+            }
+
+            Write-Output "UPDATE=$kb | $($update.Title)"
+
+            $security = $false
+            foreach ($category in $update.Categories) {
+              if ($category.Name -match 'Security|Critical') {
+                $security = $true
+              }
+            }
+
+            if ($security) {
+              Write-Output "SECURITY=$kb | $($update.Title)"
+            }
+          }
+        }
+        catch {
+          Write-Output "WU_STATUS=ERROR"
+          Write-Output "WU_ERROR=$($_.Exception.Message)"
+          exit 0
+        }
+      register: windows_update_query
+      changed_when: false
+      failed_when: false
+
+    - name: Procesar resultado Windows Update
+      ansible.builtin.set_fact:
+        windows_update_status: >-
+          {{
+            'OK'
+            if 'WU_STATUS=OK' in (windows_update_query.stdout_lines | default([]))
+            else 'ERROR'
+          }}
+        windows_updates_list: >-
+          {{
+            windows_update_query.stdout_lines | default([])
+            | select('match', '^UPDATE=')
+            | map('regex_replace', '^UPDATE=', '')
+            | list
+          }}
+        windows_security_list: >-
+          {{
+            windows_update_query.stdout_lines | default([])
+            | select('match', '^SECURITY=')
+            | map('regex_replace', '^SECURITY=', '')
+            | list
+          }}
+        windows_update_error: >-
+          {{
+            windows_update_query.stdout_lines | default([])
+            | select('match', '^WU_ERROR=')
+            | map('regex_replace', '^WU_ERROR=', '')
+            | join(' ')
+          }}
+      changed_when: false
+
+    - name: Contar actualizaciones Windows
+      ansible.builtin.set_fact:
+        windows_updates_count: "{{ windows_updates_list | length if windows_update_status == 'OK' else 'N/D' }}"
+        windows_security_count: "{{ windows_security_list | length if windows_update_status == 'OK' else 'N/D' }}"
+      changed_when: false
+
+    - name: Detectar Trend Micro Windows
+      ansible.windows.win_shell: |
+        $svc = Get-Service -Name ds_agent -ErrorAction SilentlyContinue
+        if ($svc) {
+          "INSTALADO"
+          "ESTADO=$($svc.Status)"
+          $path = (Get-CimInstance Win32_Service -Filter "Name='ds_agent'").PathName
+          "PATH=$path"
+        }
+        else {
+          "NO_DETECTADO"
+        }
+      register: windows_trend
+      changed_when: false
+      failed_when: false
+
+    - name: Determinar estado de disco Windows
+      ansible.builtin.set_fact:
+        windows_disk_status: >-
+          {{
+            'CRITICO'
+            if (windows_disk_critical.stdout | default('') | trim | length > 0)
+            else 'ADVERTENCIA'
+            if (windows_disk_warn.stdout | default('') | trim | length > 0)
+            else 'OK'
+          }}
+      changed_when: false
+
+    - name: Determinar estado de servicios Windows
+      ansible.builtin.set_fact:
+        windows_services_status: >-
+          {{
+            'ADVERTENCIA'
+            if (windows_failed_services.stdout | default('') | trim | length > 0)
+            else 'OK'
+          }}
+      changed_when: false
+
+    - name: Determinar resultado general Windows
+      ansible.builtin.set_fact:
+        assessment_status: >-
+          {{
+            'NO APTO'
+            if windows_disk_status == 'CRITICO'
+            else 'APTO CON ADVERTENCIAS'
+            if (
+              windows_disk_status == 'ADVERTENCIA'
+              or windows_services_status == 'ADVERTENCIA'
+              or windows_disks.rc | default(1) != 0
+              or windows_disk_warn.rc | default(1) != 0
+              or windows_disk_critical.rc | default(1) != 0
+              or windows_failed_services.rc | default(1) != 0
+              or windows_reboot.rc | default(1) != 0
+              or windows_reboot.stdout | default('NO') | trim == 'SI'
+              or windows_update_status != 'OK'
+            )
+            else 'APTO'
+          }}
+      changed_when: false
+
+    - name: Construir reporte Windows
+      ansible.builtin.set_fact:
+        assessment_report: |
+          ================================================================
+          ASSESSMENT PRE-ACTUALIZACION - WINDOWS
+          ================================================================
+          Fecha:                    {{ lookup('pipe', 'TZ=America/Mexico_City date +%Y-%m-%dT%H:%M:%S') }} (America/Mexico_City)
+          Nombre original:          {{ nombre_fuente | default(inventory_hostname) }}
+          Host inventario:          {{ inventory_hostname }}
+          Hostname:                 {{ ansible_hostname | default('N/D') }}
+          FQDN:                     {{ windows_fqdn.stdout | default('N/D') | trim }}
+          IP Ansible:               {{ ansible_host | default('N/D') }}
+          Nube:                     {{ nube | default('N/D') }}
+          Cliente:                  {{ cliente | default('N/D') }}
+
+          SISTEMA
+          ----------------------------------------------------------------
+          SO:                       {{ ansible_distribution | default('Windows') }}
+          Version:                  {{ ansible_distribution_version | default(ansible_os_name | default('N/D')) }}
+          Arquitectura:             {{ ansible_architecture | default('N/D') }}
+          Uptime:                   {{ windows_uptime.stdout | default('N/D') | trim }}
+
+          RECURSOS
+          ----------------------------------------------------------------
+          vCPU:                     {{ ansible_processor_vcpus | default(ansible_processor_count | default('N/D')) }}
+          RAM MB:                   {{ ansible_memtotal_mb | default('N/D') }}
+
+          ESPACIO
+          ----------------------------------------------------------------
+          Estado:                   {{ windows_disk_status }}
+          Umbral advertencia:       {{ disk_warn_pct }}%
+          Umbral critico:           {{ disk_critical_pct }}%
+
+          {{ windows_disks.stdout | default('N/D') }}
+
+          SERVICIOS AUTOMATICOS DETENIDOS
+          ----------------------------------------------------------------
+          Estado:                   {{ windows_services_status }}
+          {{ windows_failed_services.stdout | default('NINGUNO') if (windows_failed_services.stdout | default('') | trim | length > 0) else 'NINGUNO' }}
+
+          REINICIO PENDIENTE
+          ----------------------------------------------------------------
+          {{ windows_reboot.stdout | default('NO_DETERMINADO') | trim }}
+
+          ACTUALIZACIONES GENERALES
+          ----------------------------------------------------------------
+          Nota: el conteo depende de la metadata disponible; errores/timeout no equivalen a cero pendientes.
+          Estado consulta Windows Update: {{ windows_update_status }}
+          Actualizaciones pendientes:      {{ windows_updates_count }}
+
+          {{ windows_updates_list | join('\n') if windows_updates_list | length > 0 else ('SIN ACTUALIZACIONES PENDIENTES' if windows_update_status == 'OK' else 'NO FUE POSIBLE CONSULTAR WINDOWS UPDATE: ' ~ windows_update_error) }}
+
+          ACTUALIZACIONES DE SEGURIDAD
+          ----------------------------------------------------------------
+          Actualizaciones seguridad/criticas: {{ windows_security_count }}
+
+          {{ windows_security_list | join('\n') if windows_security_list | length > 0 else ('SIN ACTUALIZACIONES DE SEGURIDAD' if windows_update_status == 'OK' else 'CONSULTA NO DISPONIBLE') }}
+
+          TREND MICRO
+          ----------------------------------------------------------------
+          {{ windows_trend.stdout | default('NO_DETECTADO') | trim }}
+
+          RESULTADO
+          ----------------------------------------------------------------
+          RESULTADO GENERAL:        {{ assessment_status }}
+          ACTUALIZACION SO/PAQUETES: EVALUADA
+          ESPACIO:                  {{ windows_disk_status }}
+          SERVICIOS:                {{ windows_services_status }}
+          REBOOT PREVIO:            {{ windows_reboot.stdout | default('NO_DETERMINADO') | trim }}
+
+          ================================================================
+          EL ASSESSMENT NO INSTALO PARCHES NI REINICIO EL SERVIDOR
+          ================================================================
+      changed_when: false
+
+    - name: Publicar reporte Windows como artifact de AAP
+      ansible.builtin.set_stats:
+        data:
+          assessment:
+            "{{ inventory_hostname }}":
+              status: "{{ assessment_status }}"
+              os: "{{ ansible_distribution | default('Windows') }}"
+              version: "{{ ansible_distribution_version | default('N/D') }}"
+              reboot: "{{ windows_reboot.stdout | default('NO_DETERMINADO') | trim }}"
+              disk: "{{ windows_disk_status }}"
+              report: "{{ assessment_report }}"
+        aggregate: true
+        per_host: false
+      changed_when: false
+
+    - name: Crear carpeta de reportes Windows en controller
+      ansible.builtin.file:
+        path: "{{ assessment_root }}/windows"
+        state: directory
+        mode: "0750"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+
+    - name: Guardar reporte Windows en controller
+      ansible.builtin.copy:
+        content: "{{ assessment_report }}"
+        dest: "{{ assessment_root }}/windows/{{ nombre_fuente | default(inventory_hostname) | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ ansible_host | default('N_D') | regex_replace('[^A-Za-z0-9._-]+', '_') }}_{{ assessment_timestamp }}.txt"
+        mode: "0640"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      changed_when: false
+
+
+- name: Hosts con sistema operativo indeterminado
+  hosts: indeterminados
+  gather_facts: false
+  tasks:
+    - name: Registrar pendiente de clasificacion
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} está incluido en inventario pero sin SO clasificado.
+          No se ejecutan tareas Linux/Windows hasta validarlo.
+      changed_when: false
