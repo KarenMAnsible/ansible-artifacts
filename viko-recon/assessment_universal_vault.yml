@@ -801,6 +801,25 @@
       changed_when: false
       when: ansible_os_family == "Suse"
 
+    - name: SUSE - detectar actualización de kernel también desde parches y kernel-default-base
+      ansible.builtin.set_fact:
+        suse_kernel_evidence: >-
+          {{
+            (suse_updates_cmd.stdout_lines | default([])
+             | select('search', '\\|\\s*kernel-(default|default-base)\\s*\\|') | list)
+            + (suse_security_cmd.stdout_lines | default([])
+               | select('search', '(?i)Security update for the Linux Kernel') | list)
+          }}
+      when: ansible_os_family == 'Suse'
+
+    - name: SUSE - consolidar kernel disponible con evidencia de parches
+      ansible.builtin.set_fact:
+        assessment_kernel_available: >-
+          {{ suse_kernel_evidence | join('\n')
+             if suse_kernel_evidence | length > 0
+             else suse_kernel_cmd.stdout | default('') }}
+      when: ansible_os_family == 'Suse'
+
     - name: Contar actualizaciones detectadas
       ansible.builtin.set_fact:
         updates_pending_count: >-
@@ -873,7 +892,7 @@
         disk_status: "{{ 'CRITICO' if (disk_critical_cmd.stdout | trim | length > 0) else ('ADVERTENCIA' if (disk_warn_cmd.stdout | trim | length > 0) else 'OK') }}"
         services_status: "{{ 'ADVERTENCIA' if (failed_services_cmd.stdout | trim | length > 0) else 'OK' }}"
         trend_detected: "{{ 'SI' if ('INSTALADO' in trend_detect_cmd.stdout) else 'NO' }}"
-        trend_kernel_validation: "{{ 'COMPATIBLE' if ('INSTALADO' in trend_detect_cmd.stdout and trend_supported_kernels is defined and ansible_kernel in trend_supported_kernels) else 'NO_ENCONTRADO_EN_MATRIZ' if ('INSTALADO' in trend_detect_cmd.stdout and trend_supported_kernels is defined) else 'VALIDACION_NO_DISPONIBLE' if ('INSTALADO' in trend_detect_cmd.stdout) else 'NO_APLICA' }}"
+        trend_kernel_validation: "{{ 'KERNEL_DESTINO_PENDIENTE_VALIDACION' if ('INSTALADO' in trend_detect_cmd.stdout and ansible_os_family == 'Suse' and suse_kernel_evidence | default([]) | length > 0) else 'COMPATIBLE_KERNEL_ACTUAL' if ('INSTALADO' in trend_detect_cmd.stdout and trend_supported_kernels is defined and ansible_kernel in trend_supported_kernels) else 'NO_ENCONTRADO_EN_MATRIZ' if ('INSTALADO' in trend_detect_cmd.stdout and trend_supported_kernels is defined) else 'VALIDACION_NO_DISPONIBLE' if ('INSTALADO' in trend_detect_cmd.stdout) else 'NO_APLICA' }}"
       changed_when: false
 
     - name: Determinar resultado general
@@ -908,7 +927,7 @@
                   or 'CONSULTA_ERROR_RC=' in (assessment_security | default(''))
                 )
               )
-              or trend_kernel_validation not in ['COMPATIBLE', 'NO_APLICA']
+              or trend_kernel_validation not in ['COMPATIBLE_KERNEL_ACTUAL', 'NO_APLICA']
               or (
                 ansible_os_family == 'Suse'
                 and (suse_metadata_status | default('OK')) != 'OK'
@@ -1064,6 +1083,9 @@
           {% endif %}
           {% if trend_detected == 'SI' %}
           - Trend Micro detectado. Validacion kernel: {{ trend_kernel_validation }}.
+          {% if trend_kernel_validation == 'KERNEL_DESTINO_PENDIENTE_VALIDACION' %}
+          - La compatibilidad del kernel actual no valida el kernel que se instalaria; confirmar con Monitoreo/Seguridad antes de aplicar los parches del kernel.
+          {% endif %}
           {% endif %}
           {% if reboot_cmd.stdout | default('NO') | trim == 'SI' %}
           - El servidor presenta reboot pendiente.
@@ -1448,13 +1470,29 @@
           Estado consulta Windows Update: {{ windows_update_status }}
           Actualizaciones pendientes:      {{ windows_updates_count }}
 
-          {{ windows_updates_list | join('\n') if windows_updates_list | length > 0 else ('SIN ACTUALIZACIONES PENDIENTES' if windows_update_status == 'OK' else 'NO FUE POSIBLE CONSULTAR WINDOWS UPDATE: ' ~ windows_update_error) }}
+          {% if windows_updates_list | length > 0 %}
+          {% for update in windows_updates_list %}
+          {{ update }}
+          {% endfor %}
+          {% elif windows_update_status == 'OK' %}
+          SIN ACTUALIZACIONES PENDIENTES
+          {% else %}
+          NO FUE POSIBLE CONSULTAR WINDOWS UPDATE: {{ windows_update_error }}
+          {% endif %}
 
           ACTUALIZACIONES DE SEGURIDAD
           ----------------------------------------------------------------
           Actualizaciones seguridad/criticas: {{ windows_security_count }}
 
-          {{ windows_security_list | join('\n') if windows_security_list | length > 0 else ('SIN ACTUALIZACIONES DE SEGURIDAD' if windows_update_status == 'OK' else 'CONSULTA NO DISPONIBLE') }}
+          {% if windows_security_list | length > 0 %}
+          {% for update in windows_security_list %}
+          {{ update }}
+          {% endfor %}
+          {% elif windows_update_status == 'OK' %}
+          SIN ACTUALIZACIONES DE SEGURIDAD
+          {% else %}
+          CONSULTA NO DISPONIBLE
+          {% endif %}
 
           TREND MICRO
           ----------------------------------------------------------------

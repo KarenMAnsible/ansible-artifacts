@@ -1,0 +1,413 @@
+---
+# viko-recon/parcheo_universal_vault.yml en ansible-artifacts.
+# Un host exacto por ejecución. Reutiliza el cargador y Vault existentes.
+# Instala parches solo con confirmación, snapshot y ventana declarados.
+- name: VIKO | Parcheo controlado por host
+  hosts: "{{ patch_target | mandatory }}"
+  gather_facts: false
+  become: false
+  serial: 1
+  vars:
+    patch_report_dir: /viko-reportes/TXT
+    patch_critical_disk_pct: 95
+    patch_windows_standard_categories:
+      - Application
+      - Connectors
+      - Critical Updates
+      - Definition Updates
+      - Developer Kits
+      - Feature Packs
+      - Guidance
+      - Security Updates
+      - Service Packs
+      - Tools
+      - Update Rollups
+      - Updates
+
+  pre_tasks:
+    - name: Exigir alcance, ventana, snapshot y confirmación
+      ansible.builtin.assert:
+        that:
+          - patch_target == inventory_hostname
+          - ansible_limit | default('') == patch_target
+          - patch_confirmation | default('') == 'APLICAR_PARCHES_VIKO'
+          - patch_snapshot_id | default('') | trim | length > 0
+          - patch_change_id | default('') | trim | length > 0
+          - patch_window_confirmed | default(false) | bool
+          - inventory_hostname not in ['ansible-viko', 'alibaba_viko_ecs_ansible']
+        fail_msg: >-
+          Usar Limit igual al alias exacto, cambio, snapshot y ventana confirmados.
+          Este playbook no actualiza el nodo de AAP.
+
+    - name: Comprobar montaje de evidencia antes de modificar el servidor
+      ansible.builtin.stat:
+        path: "{{ patch_report_dir }}"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      register: patch_report_mount
+
+    - name: Exigir destino de evidencia disponible
+      ansible.builtin.assert:
+        that:
+          - patch_report_mount.stat.isdir | default(false)
+        fail_msg: "El montaje de reportes no está disponible en este EE."
+
+    - name: Cargar acceso por alias desde el Vault existente
+      ansible.builtin.include_tasks: tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Validar modo y familia del acceso
+      ansible.builtin.assert:
+        that:
+          - _viko_access.mode == 'password'
+          - _viko_access.family in ['linux', 'windows']
+        fail_msg: "Este alias requiere una plantilla distinta o no tiene SO clasificado."
+      no_log: true
+
+    - name: Recopilar facts Linux
+      ansible.builtin.setup:
+      when: _viko_access.family == 'linux'
+
+    - name: Recopilar facts Windows
+      ansible.windows.setup:
+      when: _viko_access.family == 'windows'
+
+    - name: Exigir SO y gestor de paquetes admitidos
+      ansible.builtin.assert:
+        that:
+          - (_viko_access.family == 'windows') or (ansible_os_family in ['RedHat', 'Suse', 'Debian'])
+          - (_viko_access.family != 'linux') or (ansible_os_family != 'RedHat') or (ansible_distribution_major_version | int >= 8)
+          - (_viko_access.family != 'windows') or (ansible_os_family == 'Windows')
+        fail_msg: "SO sin ruta de parcheo verificada; revisar versión y repositorios."
+
+    - name: Windows | exigir reinicio autorizado para completar los KB
+      ansible.builtin.assert:
+        that:
+          - patch_reboot | default(false) | bool
+        fail_msg: "La actualización Windows requiere ventana que permita los reinicios del módulo."
+      when: _viko_access.family == 'windows'
+
+    - name: Windows | detectar discos críticos antes de instalar
+      ansible.windows.win_shell: |
+        $ErrorActionPreference = 'Stop'
+        Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+          if ($_.Size -gt 0) {
+            $uso = [math]::Round((($_.Size - $_.FreeSpace) / $_.Size) * 100, 2)
+            if ($uso -ge {{ patch_critical_disk_pct }}) {
+              "{0} {1}%" -f $_.DeviceID, $uso
+            }
+          }
+        }
+      register: patch_windows_critical_disks
+      changed_when: false
+      when: _viko_access.family == 'windows'
+
+    - name: Windows | detenerse si algún volumen está crítico
+      ansible.builtin.assert:
+        that:
+          - patch_windows_critical_disks.rc == 0
+          - patch_windows_critical_disks.stdout | trim | length == 0
+        fail_msg: >-
+          Hay al menos un volumen al 95% de uso o más: {{ patch_windows_critical_disks.stdout | default('consulta fallida') }}.
+          Liberar espacio o ampliar el volumen antes de parchear.
+      when: _viko_access.family == 'windows'
+
+    - name: SUSE | comprobar que todos los repositorios habilitados responden
+      ansible.builtin.command: zypper --non-interactive refresh
+      become: true
+      register: patch_suse_refresh
+      changed_when: false
+      failed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | detenerse si se omitió un repositorio
+      ansible.builtin.assert:
+        that:
+          - patch_suse_refresh.rc == 0
+          - "'Skipping repository' not in (patch_suse_refresh.stdout ~ patch_suse_refresh.stderr)"
+          - "'.error]' not in (patch_suse_refresh.stdout ~ patch_suse_refresh.stderr)"
+        fail_msg: "Un repositorio SUSE no respondió; corregir acceso/registro antes de instalar parches."
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | comprobar parches de kernel antes de aplicar
+      ansible.builtin.command: zypper --non-interactive list-patches
+      register: patch_suse_pre_patches
+      changed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | comprobar paquetes de kernel antes de aplicar
+      ansible.builtin.command: zypper --non-interactive list-updates
+      register: patch_suse_pre_packages
+      changed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | detectar agente Trend Micro instalado
+      ansible.builtin.command: rpm -q ds_agent
+      register: patch_suse_trend
+      changed_when: false
+      failed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | exigir validación del kernel destino si Trend está instalado
+      ansible.builtin.assert:
+        that:
+          - patch_kernel_compatibility_confirmed | default(false) | bool
+          - patch_kernel_compatibility_reference | default('') | trim | length > 0
+        fail_msg: >-
+          Hay parches de kernel y agente Trend instalado. Confirmar compatibilidad
+          del kernel destino con Monitoreo/Seguridad y registrar su referencia.
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+        - patch_suse_trend.rc == 0
+        - >-
+          'Security update for the Linux Kernel' in patch_suse_pre_patches.stdout
+          or patch_suse_pre_packages.stdout_lines | select('search', '\\|\\s*kernel-(default|default-base)\\s*\\|') | list | length > 0
+
+    - name: Registrar inicio y alcance
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
+          version: "{{ ansible_distribution_version | default('N/D') }}"
+          cambio: "{{ patch_change_id }}"
+          snapshot: "{{ patch_snapshot_id }}"
+          reinicio_autorizado: "{{ patch_reboot | default(false) | bool }}"
+          upgrades_windows_autorizados: "{{ patch_include_os_upgrades | default(false) | bool }}"
+          compatibilidad_kernel_referencia: "{{ patch_kernel_compatibility_reference | default('NO_APLICA') }}"
+
+  tasks:
+    - name: RHEL 8+ | actualizar todos los paquetes instalados
+      ansible.builtin.dnf:
+        name: '*'
+        state: latest
+        update_only: true
+        update_cache: true
+      become: true
+      register: patch_rhel
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'RedHat'
+
+    - name: SUSE | aplicar todos los parches publicados por los repositorios
+      community.general.zypper:
+        name: '*'
+        state: latest
+        type: patch
+        update_cache: true
+        allow_vendor_change: false
+      become: true
+      register: patch_suse_advisories
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | actualizar paquetes instalados restantes
+      community.general.zypper:
+        name: '*'
+        state: latest
+        update_cache: true
+        allow_vendor_change: false
+      become: true
+      register: patch_suse_packages
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: Debian/Ubuntu | actualizar paquetes sin cambio mayor de distribución
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: safe
+      become: true
+      register: patch_debian
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Debian'
+
+    - name: Linux | reiniciar si hubo cambios y la ventana lo autoriza
+      ansible.builtin.reboot:
+        reboot_timeout: 3600
+        post_reboot_delay: 30
+      become: true
+      register: patch_linux_reboot
+      when:
+        - _viko_access.family == 'linux'
+        - patch_reboot | default(false) | bool
+        - >-
+          patch_rhel.changed | default(false) or
+          patch_suse_advisories.changed | default(false) or
+          patch_suse_packages.changed | default(false) or
+          patch_debian.changed | default(false)
+
+    - name: Windows | instalar todas las categorías aprobadas
+      ansible.windows.win_updates:
+        state: installed
+        category_names: >-
+          {{ '*' if patch_include_os_upgrades | default(false) | bool
+             else patch_windows_standard_categories }}
+        skip_optional: false
+        server_selection: default
+        reboot: "{{ patch_reboot | default(false) | bool }}"
+        reboot_timeout: 3600
+      register: patch_windows
+      ignore_errors: true
+      when: _viko_access.family == 'windows'
+
+    - name: RHEL | consultar paquetes pendientes después de actualizar
+      ansible.builtin.command: dnf -q check-update
+      register: remaining_rhel
+      changed_when: false
+      failed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'RedHat'
+
+    - name: SUSE | consultar paquetes pendientes
+      ansible.builtin.command: zypper --non-interactive list-updates
+      register: remaining_suse
+      changed_when: false
+      failed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: SUSE | consultar parches pendientes
+      ansible.builtin.command: zypper --non-interactive list-patches
+      register: remaining_suse_patches
+      changed_when: false
+      failed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+
+    - name: Debian/Ubuntu | consultar paquetes pendientes
+      ansible.builtin.command: apt list --upgradable
+      register: remaining_debian
+      changed_when: false
+      failed_when: false
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Debian'
+
+    - name: Windows | consultar todas las categorías después de instalar
+      ansible.windows.win_updates:
+        state: searched
+        category_names: '*'
+        server_selection: default
+      register: remaining_windows
+      ignore_errors: true
+      when: _viko_access.family == 'windows'
+
+    - name: Consolidar estado Linux
+      ansible.builtin.set_fact:
+        patch_final_status: >-
+          {{
+            ('SIN_PENDIENTES_REPORTADOS' if remaining_rhel.rc == 0 else 'PENDIENTES' if remaining_rhel.rc == 100 else 'NO_DETERMINADO')
+            if ansible_os_family == 'RedHat'
+            else (
+              'NO_DETERMINADO'
+              if remaining_suse.rc != 0 or remaining_suse_patches.rc != 0 or
+                 remaining_suse_patches.stdout | regex_findall('([0-9]+) patches needed') | length == 0
+              else 'PENDIENTES'
+              if remaining_suse.stdout_lines | select('match', '^v\\s*\\|') | list | length > 0 or
+                 remaining_suse_patches.stdout | regex_findall('([0-9]+) patches needed') | first | int > 0
+              else 'SIN_PENDIENTES_REPORTADOS'
+            )
+            if ansible_os_family == 'Suse'
+            else (
+              'NO_DETERMINADO' if remaining_debian.rc != 0
+              else 'PENDIENTES' if remaining_debian.stdout_lines | reject('match', '^Listing') | reject('equalto', '') | list | length > 0
+              else 'SIN_PENDIENTES_REPORTADOS'
+            )
+          }}
+      when: _viko_access.family == 'linux'
+
+    - name: Consolidar estado Windows
+      ansible.builtin.set_fact:
+        patch_final_status: >-
+          {{
+            'FALLOS_ACTUALIZACION' if patch_windows is failed
+            else 'NO_DETERMINADO' if remaining_windows is failed
+            else 'FALLOS_ACTUALIZACION' if patch_windows.failed_update_count | default(0) | int > 0
+            else 'REINICIO_PENDIENTE' if patch_windows.reboot_required | default(false)
+            else 'PENDIENTES' if remaining_windows.found_update_count | default(0) | int > 0
+            else 'SIN_PENDIENTES_REPORTADOS'
+          }}
+      when: _viko_access.family == 'windows'
+
+    - name: Guardar evidencia de parcheo en el montaje de AAP
+      ansible.builtin.copy:
+        dest: >-
+          {{ patch_report_dir }}/Parcheo_{{ inventory_hostname | regex_replace('[^A-Za-z0-9_.-]', '_') }}_job{{ awx_job_id | default('manual') }}.txt
+        mode: '0640'
+        content: |
+          VIKO | PARCHEO DE SISTEMA OPERATIVO
+          Job AAP: {{ awx_job_id | default('manual') }}
+          Servidor: {{ inventory_hostname }}
+          IP: {{ ansible_host | default('N/D') }}
+          SO: {{ ansible_distribution | default(ansible_os_name | default('Windows')) }} {{ ansible_distribution_version | default('') }}
+          Cambio: {{ patch_change_id }}
+          Snapshot: {{ patch_snapshot_id }}
+          Reinicio autorizado: {{ patch_reboot | default(false) | bool }}
+          Estado posterior: {{ patch_final_status }}
+
+          Windows - actualizaciones encontradas/instaladas/fallidas:
+          {{ patch_windows.found_update_count | default('N/A') }}/{{ patch_windows.installed_update_count | default('N/A') }}/{{ patch_windows.failed_update_count | default('N/A') }}
+          Windows - KB y actualizaciones instaladas:
+          {{ patch_windows.updates | default({}) | to_nice_json(indent=2) }}
+          Windows - KB y actualizaciones pendientes:
+          {{ remaining_windows.updates | default({}) | to_nice_json(indent=2) }}
+
+          Linux - paquetes aún disponibles:
+          {{ remaining_rhel.stdout | default(remaining_suse.stdout | default(remaining_debian.stdout | default('N/A'))) }}
+          SUSE - parches pendientes:
+          {{ remaining_suse_patches.stdout | default('N/A') }}
+
+          Validar servicios de aplicación y contrastar con nuevo assessment.
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      register: patch_report_file
+
+    - name: Mostrar evidencia final por host
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
+          cambio: "{{ patch_change_id }}"
+          snapshot: "{{ patch_snapshot_id }}"
+          estado: "{{ patch_final_status }}"
+          txt_en_aap: "{{ patch_report_file.dest }}"
+          instaladas_windows: "{{ patch_windows.installed_update_count | default('NO_APLICA') }}"
+          fallidas_windows: "{{ patch_windows.failed_update_count | default('NO_APLICA') }}"
+          kbs_pendientes: "{{ remaining_windows.updates | default({}) }}"
+          paquetes_pendientes: >-
+            {{ remaining_rhel.stdout | default(remaining_suse.stdout | default(remaining_debian.stdout | default('NO_APLICA'))) }}
+          parches_suse_pendientes: "{{ remaining_suse_patches.stdout | default('NO_APLICA') }}"
+          reinicio: "{{ patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO')) }}"
+          nota: "Validar aplicaciones y repetir assessment; cero reportado depende del repositorio/WSUS configurado."
+
+    - name: Publicar resumen como artifact del Job
+      ansible.builtin.set_stats:
+        data:
+          parcheo_viko:
+            host: "{{ inventory_hostname }}"
+            so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
+            cambio: "{{ patch_change_id }}"
+            snapshot: "{{ patch_snapshot_id }}"
+            estado: "{{ patch_final_status }}"
+            txt_en_aap: "{{ patch_report_file.dest }}"
+            kbs_pendientes: "{{ remaining_windows.updates | default({}) }}"
+        per_host: false
+        aggregate: false
