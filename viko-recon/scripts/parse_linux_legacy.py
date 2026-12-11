@@ -79,7 +79,7 @@ result = {
     "schema_version": 1,
     "collector_version": "1.7-legacy",
     "status": "recolectado" if collected else "no_evaluado",
-    "reason": "Recolector alternativo sin Python",
+    "reason": "" if collected else "Recolector alternativo sin evidencia",
     "platform": "linux",
     "system": system,
     "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
