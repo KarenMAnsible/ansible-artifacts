@@ -39,6 +39,9 @@ class Collector:
         self.missing_roots = []
         self.budget_exhausted = False
         self.php_inventory = None
+        self.log4j_only = set(config.get('checks', [])) == {'log4j'}
+        self.deferred_zip = []
+        self.file_limit_reported = False
 
     def problem(self, location, reason):
         self.error_count += 1
@@ -50,6 +53,15 @@ class Collector:
             self.budget_exhausted = True
             return True
         return False
+
+    def file_limit(self):
+        if self.files < int(self.c.get('max_files', 100000)):
+            return False
+        self.budget_exhausted = True
+        if not self.file_limit_reported:
+            self.problem('servidor', 'limite_archivos_recorrido')
+            self.file_limit_reported = True
+        return True
 
     def command(self, argv, optional=False):
         if self.expired():
@@ -178,7 +190,7 @@ class Collector:
                                      metadata_entry=name, archive_depth=depth)
                             found.add(component)
                 base = path.rsplit('!', 1)[-1].rsplit('/', 1)[-1]
-                matched = re.match(r'^(log4j-core|log4j-api|struts2-core|xwork-core|log4j)-(.+)\.jar$', base, re.I)
+                matched = re.match(r'^(log4j-core|log4j-api|struts2-core|xwork-core|log4j)-([0-9][A-Za-z0-9._+-]*)\.jar$', base, re.I)
                 component = ('log4j1' if matched and matched.group(1).lower() == 'log4j' else matched.group(1).lower()) if matched else None
                 if component and component not in found:
                     version, vsource = matched.group(2), 'filename'
@@ -197,7 +209,18 @@ class Collector:
                 for flag, component in ((core, 'log4j-core'), (struts, 'struts2-core'), (log1, 'log4j1')):
                     if flag and component not in found:
                         self.add(component, path, '', 'embedded_classes', jndi_lookup=jndi if component == 'log4j-core' else None, archive_depth=depth)
-                for info, name in zip(infos, names):
+                nested = list(zip(infos, names))
+                if self.log4j_only:
+                    nested = [
+                        pair for pair in nested
+                        if pair[1].lower().endswith(('.jar', '.war', '.ear', '.zip'))
+                    ]
+                    nested.sort(key=lambda pair: (
+                        0 if re.search(r'log4j|pax.logging', pair[1], re.I)
+                        else 1 if pair[1].lower().endswith(('.jar', '.war', '.ear'))
+                        else 2
+                    ))
+                for info, name in nested:
                     if not name.lower().endswith(('.jar', '.war', '.ear', '.zip')):
                         continue
                     if self.expired():
@@ -235,6 +258,9 @@ class Collector:
             if s.st_size > int(self.c.get('max_archive_mb', 128)) * 1024 * 1024:
                 self.problem(path, 'zip_excede_tamano')
                 return
+            if self.log4j_only and path.lower().endswith('.zip'):
+                self.deferred_zip.append(path)
+                return
             self.archive(path, path)
         except OSError:
             self.problem(path, 'sin_permiso_o_error_lectura')
@@ -242,7 +268,7 @@ class Collector:
     def walk(self):
         excludes = [os.path.abspath(p).rstrip('/') for p in self.c.get('linux_excludes', [])]
         for root in self.c.get('linux_roots', []):
-            if self.expired() or self.files >= int(self.c.get('max_files', 100000)):
+            if self.expired() or self.file_limit():
                 self.budget_exhausted = True
                 break
             if not os.path.lexists(root):
@@ -256,7 +282,7 @@ class Collector:
                 def error(err):
                     self.problem(err.filename, 'directorio_no_legible')
                 for directory, dirs, files in os.walk(root, onerror=error, followlinks=False):
-                    if self.expired() or self.files >= int(self.c.get('max_files', 100000)):
+                    if self.expired() or self.file_limit():
                         self.budget_exhausted = True
                         break
                     keep = []
@@ -275,7 +301,7 @@ class Collector:
                             self.problem(p, 'directorio_no_legible')
                     dirs[:] = keep
                     for name in sorted(files):
-                        if self.expired() or self.files >= int(self.c.get('max_files', 100000)):
+                        if self.expired() or self.file_limit():
                             self.budget_exhausted = True
                             break
                         self.file(os.path.join(directory, name))
@@ -283,6 +309,11 @@ class Collector:
                     self.completed_roots.append(root)
             except OSError:
                 self.problem(root, 'raiz_no_legible')
+
+        for path in self.deferred_zip:
+            if self.expired():
+                break
+            self.archive(path, path)
 
     def packages(self):
         manager = 'rpm' if shutil.which('rpm') else 'dpkg' if shutil.which('dpkg-query') else None
@@ -747,7 +778,7 @@ class Collector:
                 if self.budget_exhausted: families[family]['status'] = 'parcial'
             else:
                 families[family] = {'status': file_search, 'sources': ['archivos en raíces configuradas']}
-        return {'schema_version': 1, 'collector_version': '1.6.2-evidencia', 'status': 'recolectado', 'platform': 'linux', 'system': system,
+        return {'schema_version': 1, 'collector_version': '1.6.3-evidencia', 'status': 'recolectado', 'platform': 'linux', 'system': system,
                 'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 'observations': self.observations, 'services': services, 'processes': processes,
                 'trend_local': trend, 'containers': containers, 'php_web': getattr(self, 'php_web', {}),
