@@ -1,0 +1,227 @@
+---
+- name: Linux | Comprobar espacio, arquitectura y unzip
+  ansible.builtin.shell: |
+    set -euo pipefail
+    test "$(df -Pk / | awk 'NR==2 {print $4}')" -ge 1048576
+    command -v unzip >/dev/null
+    case "$(uname -m)" in
+      x86_64)  [[ '{{ huawei_cloudreset_zip_url }}' == *'/linux/64/'* && '{{ huawei_cloudreset_zip_url }}' != *'/arm/'* ]] ;;
+      aarch64) [[ '{{ huawei_cloudreset_zip_url }}' == *'/arm/linux/64/'* ]] ;;
+      i?86)    [[ '{{ huawei_cloudreset_zip_url }}' == *'/linux/32/'* ]] ;;
+      *)       echo 'Arquitectura sin paquete configurado' >&2; exit 1 ;;
+    esac
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Linux | Crear área temporal
+  ansible.builtin.file:
+    path: '{{ cloudreset_linux_stage }}'
+    state: directory
+    mode: '0700'
+
+- name: Linux | Descargar ZIP antes de desinstalar
+  ansible.builtin.get_url:
+    url: '{{ huawei_cloudreset_zip_url }}'
+    dest: '{{ cloudreset_linux_stage }}/CloudResetPwdAgent.zip'
+    mode: '0600'
+    force: true
+
+- name: Linux | Descargar SHA256 publicado junto al ZIP
+  ansible.builtin.get_url:
+    url: '{{ huawei_cloudreset_zip_url }}.sha256'
+    dest: '{{ cloudreset_linux_stage }}/CloudResetPwdAgent.zip.sha256'
+    mode: '0600'
+    force: true
+
+- name: Linux | Validar hash antes de desinstalar
+  ansible.builtin.shell: |
+    set -euo pipefail
+    expected="$(grep -oE '[[:xdigit:]]{64}' '{{ cloudreset_linux_stage }}/CloudResetPwdAgent.zip.sha256' | head -n 1)"
+    test -n "$expected"
+    actual="$(sha256sum '{{ cloudreset_linux_stage }}/CloudResetPwdAgent.zip' | cut -d' ' -f1)"
+    test "${actual,,}" = "${expected,,}"
+    printf '%s\n' "$actual"
+  args:
+    executable: /bin/bash
+  register: linux_sha
+  changed_when: false
+
+- name: Linux | Limpiar extracción temporal anterior
+  ansible.builtin.file:
+    path: '{{ cloudreset_linux_stage }}/extraido'
+    state: absent
+
+- name: Linux | Crear directorio de extracción
+  ansible.builtin.file:
+    path: '{{ cloudreset_linux_stage }}/extraido'
+    state: directory
+    mode: '0700'
+
+- name: Linux | Extraer paquete verificado
+  ansible.builtin.unarchive:
+    src: '{{ cloudreset_linux_stage }}/CloudResetPwdAgent.zip'
+    dest: '{{ cloudreset_linux_stage }}/extraido'
+    remote_src: true
+
+- name: Linux | Validar instalador y ausencia de JAR Log4j
+  ansible.builtin.shell: |
+    set -euo pipefail
+    base='{{ cloudreset_linux_stage }}/extraido/CloudResetPwdAgent/CloudResetPwdAgent.Linux'
+    test -f "$base/setup.sh"
+    test -z "$(find "$base" -type f -iname '*log4j*.jar' -print -quit)"
+    if test -f "$base/version"; then cat "$base/version"; else printf 'no declarada\n'; fi
+  args:
+    executable: /bin/bash
+  register: linux_version
+  changed_when: false
+
+- name: Linux | Confirmar scripts de desinstalación si hay agente antiguo
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for dir in /CloudrResetPwdAgent /CloudResetPwdAgent; do
+      if test -d "$dir"; then test -x "$dir/bin/cloudResetPwdAgent.script" || exit 1; fi
+    done
+    if test -d /CloudResetPwdUpdateAgent; then
+      test -x /CloudResetPwdUpdateAgent/bin/cloudResetPwdUpdateAgent.script
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Linux | Comprobar si ya coincide con el paquete y no hay JAR
+  ansible.builtin.shell: |
+    set -euo pipefail
+    nuevo="$(find '{{ cloudreset_linux_stage }}/extraido/CloudResetPwdAgent/CloudResetPwdAgent.Linux' -type f -name resetpwdagent.jar -print -quit)"
+    actual=''
+    for dir in /CloudrResetPwdAgent /CloudResetPwdAgent; do
+      if test -f "$dir/lib/resetpwdagent.jar"; then actual="$dir/lib/resetpwdagent.jar"; fi
+    done
+    if test -n "$nuevo" && test -n "$actual" && cmp -s "$nuevo" "$actual" \
+       && test ! -d /CloudResetPwdUpdateAgent \
+       && test -z "$(find /CloudrResetPwdAgent /CloudResetPwdAgent -type f -iname '*log4j*.jar' 2>/dev/null | head -n 1)"; then
+      printf 'True\n'
+    else
+      printf 'False\n'
+    fi
+  args:
+    executable: /bin/bash
+  register: linux_ya_limpio
+  changed_when: false
+
+- name: Linux | Reinstalar si no coincide con el paquete verificado
+  when: (linux_ya_limpio.stdout | trim) != 'True'
+  block:
+    - name: Linux | Retirar servicio principal mediante script Huawei
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for dir in /CloudrResetPwdAgent /CloudResetPwdAgent; do
+          if test -d "$dir"; then
+            (cd "$dir/bin" && ./cloudResetPwdAgent.script remove)
+          fi
+        done
+      args:
+        executable: /bin/bash
+
+    - name: Linux | Retirar servicio de actualización anterior si existe
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if test -d /CloudResetPwdUpdateAgent; then
+          cd /CloudResetPwdUpdateAgent/bin
+          ./cloudResetPwdUpdateAgent.script stop || true
+          ./cloudResetPwdUpdateAgent.script remove
+        fi
+      args:
+        executable: /bin/bash
+
+    - name: Linux | Borrar únicamente carpetas antiguas de los agentes
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - /CloudrResetPwdAgent
+        - /CloudResetPwdAgent
+        - /CloudResetPwdUpdateAgent
+
+    - name: Linux | Instalar paquete oficial
+      ansible.builtin.command:
+        cmd: sh setup.sh
+        chdir: '{{ cloudreset_linux_stage }}/extraido/CloudResetPwdAgent/CloudResetPwdAgent.Linux'
+      register: linux_instalacion
+      failed_when: >-
+        linux_instalacion.rc != 0 or
+        'failed to start service cloudresetpwdagent' in (linux_instalacion.stdout | lower) or
+        'install successfully' not in (linux_instalacion.stdout | lower)
+
+    - name: Linux | Habilitar el servicio para el arranque
+      ansible.builtin.service:
+        name: cloudResetPwdAgent
+        enabled: true
+
+    - name: Linux | Intentar arranque hasta tres veces si es necesario
+      ansible.builtin.shell: |
+        set -u
+        for i in 1 2 3; do
+          if ! service cloudResetPwdAgent status >/dev/null 2>&1; then
+            service cloudResetPwdAgent start || true
+          fi
+          sleep 5
+          state=Stopped
+          if service cloudResetPwdAgent status >/dev/null 2>&1; then state=Running; fi
+          flag=False
+          for log in /CloudrResetPwdAgent/logs/wrapper.log /CloudResetPwdAgent/logs/wrapper.log; do
+            if test -f "$log" && grep -qi 'get flag successful' "$log"; then flag=True; fi
+          done
+          echo "Validación ${i}/3: estado=$state; flag=$flag"
+          if test "$state" = Running || test "$flag" = True; then break; fi
+        done
+      args:
+        executable: /bin/bash
+      register: linux_intentos
+      changed_when: false
+
+    - name: Linux | Mostrar intentos en AAP
+      ansible.builtin.debug:
+        var: linux_intentos.stdout_lines
+
+- name: Linux | Auditar estado y JAR del agente
+  ansible.builtin.shell: |
+    set -u
+    jars="$(find /CloudrResetPwdAgent /CloudResetPwdAgent /CloudResetPwdUpdateAgent -type f -iname '*log4j*.jar' 2>/dev/null | wc -l)"
+    state=Stopped
+    if service cloudResetPwdAgent status >/dev/null 2>&1; then state=Running; fi
+    flag=False
+    for log in /CloudrResetPwdAgent/logs/wrapper.log /CloudResetPwdAgent/logs/wrapper.log; do
+      if test -f "$log" && grep -qi 'get flag successful' "$log"; then flag=True; fi
+    done
+    echo "JARS=$jars"
+    echo "STATE=$state"
+    echo "FLAG=$flag"
+  args:
+    executable: /bin/bash
+  register: linux_auditoria
+  changed_when: false
+
+- name: Linux | Exigir remediación verificada
+  ansible.builtin.assert:
+    that:
+      - "'JARS=0' in linux_auditoria.stdout_lines"
+      - "'STATE=Running' in linux_auditoria.stdout_lines or 'FLAG=True' in linux_auditoria.stdout_lines"
+    fail_msg: 'El agente Huawei no superó la validación; revisar servicio y wrapper.log.'
+
+- name: Linux | Exigir Running literal si se configuró el criterio estricto
+  ansible.builtin.assert:
+    that: "'STATE=Running' in linux_auditoria.stdout_lines"
+    fail_msg: 'El servicio terminó en Stopped; no puede certificarse Running permanente.'
+  when: huawei_cloudreset_exigir_running | bool
+
+- name: Linux | RESULTADO FINAL EN AAP
+  ansible.builtin.debug:
+    msg:
+      equipo: '{{ inventory_hostname }}'
+      plataforma: Linux
+      resultado: 'AGENTE HUAWEI REMEDIADO'
+      version_paquete: '{{ linux_version.stdout | trim }}'
+      sha256_verificado: '{{ linux_sha.stdout | trim }}'
+      reinstalado_ahora: "{{ (linux_ya_limpio.stdout | trim) != 'True' }}"
+      comprobaciones: '{{ linux_auditoria.stdout_lines }}'

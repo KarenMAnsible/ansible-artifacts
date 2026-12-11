@@ -1,0 +1,55 @@
+---
+- name: Reinstalación controlada de Huawei CloudResetPwdAgent
+  hosts: all
+  gather_facts: false
+  serial: 1
+  vars:
+    cloudreset_platform: "{{ 'windows' if (ansible_connection | default('ssh')) in ['winrm', 'psrp'] else 'linux' }}"
+    cloudreset_win_stage: 'C:\Windows\Temp\VIKO-CloudReset'
+    cloudreset_linux_stage: '/var/tmp/viko-cloudreset'
+    huawei_cloudreset_exigir_running: false
+    ansible_winrm_operation_timeout_sec: 120
+    ansible_winrm_read_timeout_sec: 150
+  pre_tasks:
+    - name: Exigir límite explícito para el lote
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | default('all') not in ['all', '*']
+          - ansible_play_hosts_all | length <= 20
+        fail_msg: 'Seleccionar en AAP un limit explícito de hasta 20 hosts.'
+      run_once: true
+
+    - name: Verificar datos de cada host antes de modificarlo
+      ansible.builtin.assert:
+        that:
+          - huawei_cloudreset_snapshot_confirmado | default(false) | bool
+          - huawei_cloudreset_zip_url | default('') is match('^https://[a-z0-9-]+-cloud-reset-pwd\\.obs\\.[a-z0-9-]+\\.myhuaweicloud\\.com/(windows|linux/(32|64)|arm/linux/64)/reset_pwd_agent/CloudResetPwdAgent\\.zip$')
+          - huawei_cloudreset_auth_mode | default('') in ['password', 'key']
+        fail_msg: 'Faltan snapshot, modo de acceso o URL oficial Huawei para este host.'
+
+    - name: Preparar acceso PASS o KEY desde el Vault existente
+      ansible.builtin.include_tasks: ../viko-recon/tasks/vault_accesos.yml
+      no_log: true
+
+    - name: Confirmar modo y familia del acceso seleccionado
+      ansible.builtin.assert:
+        that:
+          - cloudreset_platform in ['windows', 'linux']
+          - _viko_access.mode == huawei_cloudreset_auth_mode
+          - _viko_access.family == cloudreset_platform
+          - cloudreset_platform != 'windows' or huawei_cloudreset_auth_mode == 'password'
+        fail_msg: 'El modo PASS/KEY o la familia Windows/Linux no coincide con Vault; KEY solo aplica a Linux.'
+      no_log: true
+
+  tasks:
+    - name: Reinstalar en Windows
+      ansible.builtin.include_tasks: huawei_cloudreset/windows.yml
+      when: cloudreset_platform == 'windows'
+
+    - name: Reinstalar en Linux
+      ansible.builtin.include_tasks:
+        file: huawei_cloudreset/linux.yml
+        apply:
+          become: true
+      when: cloudreset_platform == 'linux'

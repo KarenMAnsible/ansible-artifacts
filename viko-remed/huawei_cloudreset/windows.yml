@@ -1,0 +1,199 @@
+---
+- name: Windows | Comprobar espacio disponible
+  ansible.windows.win_shell: |
+    if ((Get-PSDrive C).Free -lt 1GB) { throw 'Se requiere al menos 1 GB libre en C:' }
+  changed_when: false
+
+- name: Windows | Crear área temporal
+  ansible.windows.win_file:
+    path: '{{ cloudreset_win_stage }}'
+    state: directory
+
+- name: Windows | Descargar ZIP antes de desinstalar
+  ansible.windows.win_get_url:
+    url: '{{ huawei_cloudreset_zip_url }}'
+    dest: '{{ cloudreset_win_stage }}\CloudResetPwdAgent.zip'
+    force: true
+
+- name: Windows | Descargar SHA256 publicado junto al ZIP
+  ansible.windows.win_get_url:
+    url: '{{ huawei_cloudreset_zip_url }}.sha256'
+    dest: '{{ cloudreset_win_stage }}\CloudResetPwdAgent.zip.sha256'
+    force: true
+
+- name: Windows | Validar hash antes de desinstalar
+  ansible.windows.win_shell: |
+    $text = Get-Content -LiteralPath '{{ cloudreset_win_stage }}\CloudResetPwdAgent.zip.sha256' -Raw
+    $m = [regex]::Match($text, '(?i)\b[a-f0-9]{64}\b')
+    if (-not $m.Success) { throw 'SHA256 publicado inválido' }
+    $real = (Get-FileHash -LiteralPath '{{ cloudreset_win_stage }}\CloudResetPwdAgent.zip' -Algorithm SHA256).Hash
+    if ($real -ne $m.Value) { throw "SHA256 diferente: $real" }
+    Write-Output $real
+  register: win_sha
+  changed_when: false
+
+- name: Windows | Limpiar extracción temporal anterior
+  ansible.windows.win_file:
+    path: '{{ cloudreset_win_stage }}\extraido'
+    state: absent
+
+- name: Windows | Extraer paquete verificado
+  ansible.windows.win_shell: |
+    Expand-Archive -LiteralPath '{{ cloudreset_win_stage }}\CloudResetPwdAgent.zip' -DestinationPath '{{ cloudreset_win_stage }}\extraido' -Force -ErrorAction Stop
+
+- name: Windows | Validar estructura y ausencia de JAR Log4j en paquete
+  ansible.windows.win_shell: |
+    $base = '{{ cloudreset_win_stage }}\extraido\CloudResetPwdAgent\CloudResetPwdAgent.Windows'
+    if (-not (Test-Path -LiteralPath "$base\setup.bat")) { throw 'Falta setup.bat' }
+    if (-not (Test-Path -LiteralPath "$base\cloudResetPwdAgent\bin\wrapper.exe")) { throw 'Falta wrapper.exe' }
+    if (-not (Test-Path -LiteralPath "$base\cloudResetPwdAgent\lib\resetpwdagent.jar")) { throw 'Falta resetpwdagent.jar' }
+    $jars = @(Get-ChildItem -LiteralPath "$base\cloudResetPwdAgent" -Recurse -File -Filter '*log4j*.jar')
+    if ($jars.Count -gt 0) { throw 'El paquete contiene JAR Log4j; revisar antes de desinstalar' }
+    $version = if (Test-Path -LiteralPath "$base\version") { (Get-Content -LiteralPath "$base\version" -Raw).Trim() } else { 'no declarada' }
+    Write-Output $version
+  register: win_version
+  changed_when: false
+
+- name: Windows | Verificar si el agente instalado ya coincide con el paquete
+  ansible.windows.win_shell: |
+    $actual = 'C:\CloudResetPwdAgent\lib\resetpwdagent.jar'
+    $nuevo = '{{ cloudreset_win_stage }}\extraido\CloudResetPwdAgent\CloudResetPwdAgent.Windows\cloudResetPwdAgent\lib\resetpwdagent.jar'
+    $svc = Get-CimInstance Win32_Service -Filter "Name='cloudResetPwdAgent'"
+    $igual = (Test-Path -LiteralPath $actual) -and ((Get-FileHash -LiteralPath $actual).Hash -eq (Get-FileHash -LiteralPath $nuevo).Hash)
+    $jars = @(Get-ChildItem -LiteralPath 'C:\CloudResetPwdAgent' -Recurse -File -Filter '*log4j*.jar' -ErrorAction SilentlyContinue)
+    $ok = $igual -and $svc -and $svc.StartMode -eq 'Auto' -and $jars.Count -eq 0 -and -not (Test-Path 'C:\CloudResetPwdUpdateAgent')
+    Write-Output $ok
+  register: win_ya_limpio
+  changed_when: false
+
+- name: Windows | Reinstalar si no coincide con el paquete verificado
+  when: (win_ya_limpio.stdout | trim) != 'True'
+  block:
+    - name: Windows | Consultar servicios anteriores
+      ansible.windows.win_service_info:
+        name: '{{ item }}'
+      loop:
+        - cloudResetPwdUpdateAgent
+        - cloudResetPwdAgent
+      register: win_servicios_anteriores
+
+    - name: Windows | Detener servicios anteriores
+      ansible.windows.win_service:
+        name: '{{ item.item }}'
+        state: stopped
+      loop: '{{ win_servicios_anteriores.results }}'
+      when: item.exists
+
+    - name: Windows | Retirar servicios anteriores
+      ansible.windows.win_service:
+        name: '{{ item }}'
+        state: absent
+      loop:
+        - cloudResetPwdUpdateAgent
+        - cloudResetPwdAgent
+
+    - name: Windows | Confirmar baja de servicios
+      ansible.windows.win_service_info:
+        name: '{{ item }}'
+      loop:
+        - cloudResetPwdUpdateAgent
+        - cloudResetPwdAgent
+      register: win_baja
+      until: not win_baja.exists
+      retries: 4
+      delay: 3
+
+    - name: Windows | Borrar carpetas antiguas de ambos agentes
+      ansible.windows.win_file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - 'C:\CloudResetPwdUpdateAgent'
+        - 'C:\CloudResetPwdAgent'
+
+    - name: Windows | Copiar payload verificado
+      ansible.windows.win_shell: |
+        $ErrorActionPreference = 'Stop'
+        New-Item -Path 'C:\CloudResetPwdAgent' -ItemType Directory -Force | Out-Null
+        Copy-Item -Path '{{ cloudreset_win_stage }}\extraido\CloudResetPwdAgent\CloudResetPwdAgent.Windows\cloudResetPwdAgent\*' -Destination 'C:\CloudResetPwdAgent' -Recurse -Force
+
+    - name: Windows | Registrar servicio sin invocar pausa de setup.bat
+      ansible.windows.win_command:
+        cmd: 'C:\CloudResetPwdAgent\bin\wrapper.exe -i ../conf/wrapper.conf'
+        chdir: 'C:\CloudResetPwdAgent\bin'
+
+    - name: Windows | Asegurar inicio automático
+      ansible.windows.win_service:
+        name: cloudResetPwdAgent
+        start_mode: auto
+
+    - name: Windows | Intentar arranque hasta tres veces si falta flag correcto
+      ansible.windows.win_shell: |
+        $log = 'C:\CloudResetPwdAgent\logs\wrapper.log'
+        for ($i = 1; $i -le 3; $i++) {
+          $flag = (Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Pattern 'get flag successful' -Quiet)
+          $svc = Get-Service cloudResetPwdAgent -ErrorAction Stop
+          if ($svc.Status -ne 'Running' -and -not $flag) {
+            try { Start-Service cloudResetPwdAgent -ErrorAction Stop }
+            catch { Write-Output "Intento ${i}: $($_.Exception.Message)" }
+          }
+          Start-Sleep -Seconds 5
+          $estado = (Get-Service cloudResetPwdAgent).Status
+          $flag = (Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Pattern 'get flag successful' -Quiet)
+          Write-Output "Validación ${i}/3: estado=$estado; flag=$flag"
+          if ($flag) { break }
+        }
+      register: win_intentos
+      changed_when: false
+
+    - name: Windows | Mostrar intentos en AAP
+      ansible.builtin.debug:
+        var: win_intentos.stdout_lines
+
+- name: Windows | Consultar estado final de ambos servicios
+  ansible.windows.win_service_info:
+    name: '{{ item }}'
+  loop:
+    - cloudResetPwdAgent
+    - cloudResetPwdUpdateAgent
+  register: win_final
+
+- name: Windows | Comprobar archivos y log finales
+  ansible.windows.win_shell: |
+    $jars = @(Get-ChildItem -LiteralPath 'C:\CloudResetPwdAgent' -Recurse -File -Filter '*log4j*.jar' -ErrorAction SilentlyContinue)
+    $log = 'C:\CloudResetPwdAgent\logs\wrapper.log'
+    $flag = (Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Pattern 'get flag successful' -Quiet)
+    [pscustomobject]@{ jars = $jars.Count; flag = [bool]$flag; update_dir = (Test-Path 'C:\CloudResetPwdUpdateAgent') } | ConvertTo-Json -Compress
+  register: win_auditoria
+  changed_when: false
+
+- name: Windows | Exigir remediación verificada
+  ansible.builtin.assert:
+    that:
+      - win_final.results[0].exists
+      - win_final.results[0].services[0].start_mode == 'auto'
+      - not win_final.results[1].exists
+      - (win_auditoria.stdout | from_json).jars | int == 0
+      - not (win_auditoria.stdout | from_json).update_dir
+      - win_final.results[0].services[0].state == 'started' or (win_auditoria.stdout | from_json).flag
+    fail_msg: 'El agente Huawei no superó las comprobaciones; revisar wrapper.log.'
+
+- name: Windows | Exigir Running literal si se configuró el criterio estricto
+  ansible.builtin.assert:
+    that: win_final.results[0].services[0].state == 'started'
+    fail_msg: 'El servicio terminó en Stopped; no puede certificarse Running permanente.'
+  when: huawei_cloudreset_exigir_running | bool
+
+- name: Windows | RESULTADO FINAL EN AAP
+  ansible.builtin.debug:
+    msg:
+      equipo: '{{ inventory_hostname }}'
+      plataforma: Windows
+      resultado: 'AGENTE HUAWEI REMEDIADO'
+      version_paquete: '{{ win_version.stdout | trim }}'
+      sha256_verificado: '{{ win_sha.stdout | trim }}'
+      reinstalado_ahora: "{{ (win_ya_limpio.stdout | trim) != 'True' }}"
+      servicio_estado: '{{ win_final.results[0].services[0].state }}'
+      servicio_inicio: '{{ win_final.results[0].services[0].start_mode }}'
+      ultimo_flag_correcto: '{{ (win_auditoria.stdout | from_json).flag }}'
+      jars_log4j_en_agente: '{{ (win_auditoria.stdout | from_json).jars }}'
