@@ -1,0 +1,35 @@
+---
+- name: Recolectar Log4j sin Python remoto
+  ansible.builtin.raw: |
+    command -v timeout >/dev/null 2>&1 || exit 5
+    command -v bash >/dev/null 2>&1 || exit 5
+    timeout -k 5 {{ _vuln_config.scan_seconds | int }} bash -s -- {{ [_vuln_config.max_archives | int, _vuln_config.max_files | int] | min }} {{ (_vuln_config.max_archive_mb | int) * 1048576 }} {{ _vuln_config.linux_roots | map('quote') | join(' ') }} -- {{ _vuln_config.linux_excludes | map('quote') | join(' ') }} <<'VIKO_LEGACY_SH'
+    {{ lookup('ansible.builtin.file', playbook_dir ~ '/scripts/collect_linux_legacy.sh') }}
+    VIKO_LEGACY_SH
+  register: _vuln_legacy
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  become: "{{ (vuln_become | default(vuln_defaults_become)) | bool }}"
+  timeout: "{{ (vuln_task_timeout | default(vuln_defaults_task_timeout)) | int }}"
+  no_log: true
+
+- name: Procesar evidencia alternativa en AAP
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/scripts/parse_linux_legacy.py"
+    stdin: "{{ {'config': _vuln_config, 'stdout': _vuln_legacy.stdout | default(''), 'rc': _vuln_legacy.rc | default(-1), 'unreachable': _vuln_legacy.unreachable | default(false)} | to_json }}"
+  delegate_to: localhost
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  become: false
+  register: _vuln_legacy_parsed
+  changed_when: false
+  no_log: true
+
+- name: Incorporar evidencia alternativa Linux
+  ansible.builtin.set_fact:
+    _vuln_raw: "{{ _vuln_legacy_parsed.stdout | from_json }}"
+  no_log: true

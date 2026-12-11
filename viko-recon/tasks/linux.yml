@@ -66,3 +66,10 @@
     - not (_vuln_collector.skipped | default(false))
     - not (_vuln_collector.unreachable | default(false))
     - _vuln_collector.stdout | default('') | regex_search('VIKO_VULN_JSON:') is not none
+
+- name: Activar recolector alternativo sin Python
+  ansible.builtin.include_tasks: tasks/linux_legacy.yml
+  when:
+    - not (_vuln_python.unreachable | default(false))
+    - (_vuln_python.rc | default(-1) | int) in [3, 4]
+    - _vuln_config.checks == ['log4j']
