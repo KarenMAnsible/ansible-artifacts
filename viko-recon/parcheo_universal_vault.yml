@@ -200,27 +200,8 @@
         - _viko_access.family == 'linux'
         - ansible_os_family == 'RedHat'
 
-    - name: SUSE | aplicar todos los parches publicados por los repositorios
-      community.general.zypper:
-        name: '*'
-        state: latest
-        type: patch
-        update_cache: true
-        allow_vendor_change: false
-      become: true
-      register: patch_suse_advisories
-      when:
-        - _viko_access.family == 'linux'
-        - ansible_os_family == 'Suse'
-
-    - name: SUSE | actualizar paquetes instalados restantes
-      community.general.zypper:
-        name: '*'
-        state: latest
-        update_cache: true
-        allow_vendor_change: false
-      become: true
-      register: patch_suse_packages
+    - name: SUSE | cargar tareas de parcheo solo en servidores SUSE
+      ansible.builtin.include_tasks: tasks/parcheo_suse.yml
       when:
         - _viko_access.family == 'linux'
         - ansible_os_family == 'Suse'
