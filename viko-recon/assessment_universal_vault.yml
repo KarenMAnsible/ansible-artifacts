@@ -1323,6 +1323,57 @@
       changed_when: false
       failed_when: false
 
+    - name: Consultar evidencia de instalaciones Windows de los ultimos 14 dias
+      ansible.windows.win_shell: |
+        $desde = (Get-Date).AddDays(-14)
+        $esperados = @('KB890830','KB5139776','KB2267602','KB5122882')
+        try {
+          $buscador = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+          $total = $buscador.GetTotalHistoryCount()
+          if ($total -gt 0) {
+            $historial = $buscador.QueryHistory(0, [math]::Min($total, 500))
+          }
+          "HIST_STATUS=OK TOTAL=$total (hasta 500 registros recientes, instalaciones de 14 dias)"
+          if ($total -gt 0) {
+            for ($i = 0; $i -lt $historial.Count; $i++) {
+              $e = $historial.Item($i)
+              if ($e.Operation -ne 1 -or $e.Date -lt $desde) { continue }
+              $resultado = switch ([int]$e.ResultCode) {
+                2 { 'EXITO' }
+                3 { 'PARCIAL' }
+                4 { 'FALLO' }
+                5 { 'CANCELADO' }
+                default { 'OTRO' }
+              }
+              $titulo = $e.Title -replace '[\r\n]+', ' '
+              "HIST=$($e.Date.ToString('yyyy-MM-dd HH:mm:ss')) | $resultado | $titulo"
+            }
+          }
+        }
+        catch { "HIST_STATUS=ERROR $($_.Exception.Message)" }
+        try {
+          $qfes = Get-HotFix -ErrorAction Stop | Where-Object { $_.HotFixID -in $esperados }
+          "QFE_STATUS=OK (solo CBS; ausencia no prueba que no se instalo)"
+          foreach ($qfe in $qfes) { "QFE=$($qfe.HotFixID) | $($qfe.InstalledOn) | $($qfe.Description)" }
+        }
+        catch { "QFE_STATUS=ERROR $($_.Exception.Message)" }
+        try {
+          $eventos = Get-WinEvent -FilterHashtable @{
+            LogName='Microsoft-Windows-WindowsUpdateClient/Operational'
+            Id=19,20
+            StartTime=$desde
+          } -MaxEvents 50 -ErrorAction Stop
+          "EVENT_STATUS=OK (hasta 50 eventos recientes de exito/fallo)"
+          foreach ($e in $eventos) {
+            $mensaje = $e.Message -replace '[\r\n]+', ' '
+            "EVENT=$($e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')) | ID=$($e.Id) | $mensaje"
+          }
+        }
+        catch { "EVENT_STATUS=ERROR_O_SIN_EVENTOS $($_.Exception.Message)" }
+      register: windows_install_evidence
+      changed_when: false
+      failed_when: false
+
     - name: Procesar resultado Windows Update
       ansible.builtin.set_fact:
         windows_update_status: >-
@@ -1424,7 +1475,7 @@
       ansible.builtin.set_fact:
         assessment_report: |
           ================================================================
-          ASSESSMENT PRE-ACTUALIZACION - WINDOWS
+          ASSESSMENT DE ACTUALIZACIONES - WINDOWS
           ================================================================
           Fecha:                    {{ lookup('pipe', 'TZ=America/Mexico_City date +%Y-%m-%dT%H:%M:%S') }} (America/Mexico_City)
           Nombre original:          {{ nombre_fuente | default(inventory_hostname) }}
@@ -1493,6 +1544,13 @@
           {% else %}
           CONSULTA NO DISPONIBLE
           {% endif %}
+
+          EVIDENCIA DE INSTALACION - ULTIMOS 14 DIAS
+          ----------------------------------------------------------------
+          Historial WUA: EXITO=instalacion registrada; PARCIAL/FALLO requieren revision.
+          QFE solo enumera ciertos parches CBS; la ausencia de un KB no prueba que no se instalo.
+          Eventos: ID 19=exito; ID 20=fallo. Hasta 500 entradas WUA y 50 eventos.
+          {{ windows_install_evidence.stdout | default('CONSULTA NO DISPONIBLE') | trim }}
 
           TREND MICRO
           ----------------------------------------------------------------
