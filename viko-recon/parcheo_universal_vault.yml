@@ -33,10 +33,13 @@
           - patch_confirmation | default('') == 'APLICAR_PARCHES_VIKO'
           - patch_snapshot_id | default('') | trim | length > 0
           - patch_change_id | default('') | trim | length > 0
+          - (patch_snapshot_id | default('') | trim | upper) not in ['ID_REAL_DEL_SNAPSHOT', 'ID_DEL_SNAPSHOT', 'PENDIENTE']
+          - (patch_change_id | default('') | trim | upper) not in ['TICKET_REAL_DEL_CAMBIO', 'TICKET_REAL_DE_CAMBIO', 'TICKET_REAL_DEL_PILOTO', 'PENDIENTE']
           - patch_window_confirmed | default(false) | bool
           - inventory_hostname not in ['ansible-viko', 'alibaba_viko_ecs_ansible']
         fail_msg: >-
-          Usar Limit igual al alias exacto, cambio, snapshot y ventana confirmados.
+          Usar Limit igual al alias exacto, cambio y snapshot reales, y ventana confirmada.
+          Los textos de ejemplo no son referencias válidas.
           Este playbook no actualiza el nodo de AAP.
 
     - name: Comprobar montaje de evidencia antes de modificar el servidor
