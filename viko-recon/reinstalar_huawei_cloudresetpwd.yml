@@ -1,0 +1,144 @@
+---
+- name: Auditar o reinstalar CloudResetPwdAgent en Huawei ECS
+  hosts: huawei
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: "{{ huawei_reset_mode == 'remediar' }}"
+  vars:
+    huawei_reset_mode: auditar
+    huawei_reset_targets: []
+    huawei_reset_snapshots: {}
+    huawei_reset_recovery_hosts: []
+    huawei_reset_package_dir: /viko-paquetes/huawei
+    huawei_reset_report_root: /viko-reportes
+    huawei_reset_report_dir: "{{ huawei_reset_report_root }}/TXT/remediacion/huawei_cloudresetpwd"
+    huawei_reset_platform: "{{ 'windows' if 'windows' in group_names else 'linux' }}"
+    huawei_reset_scripts: "{{ playbook_dir }}/files/huawei-reset"
+    huawei_reset_packages:
+      linux:
+        file: CloudResetPwdAgent_linux.zip
+        sha256: ce6cf6e1533acf02c3d0d9b5486b1eab2604dc809ca610ce2c76f370dc9c09e7
+      windows:
+        file: CloudResetPwdAgent_Windows.zip
+        sha256: 9b90a69fc41e7fc7ec3154e9a242645bf47d9ce81717e9104641c048bfde3def
+    huawei_reset_package: "{{ huawei_reset_packages[huawei_reset_platform] }}"
+    huawei_reset_after_text: >-
+      {{ (huawei_reset_after | default({})).stdout | default((huawei_reset_after | default({})).output | default([]) | join('\n')) }}
+    huawei_reset_job: "{{ (awx_job_id | default('local_' ~ now(utc=true, fmt='%Y%m%dT%H%M%S%f'))) | string }}"
+
+  pre_tasks:
+    - name: Validar alcance antes de iniciar el lote
+      ansible.builtin.assert:
+        that:
+          - huawei_reset_mode in ['auditar', 'remediar']
+          - huawei_reset_targets is sequence and huawei_reset_targets is not string and huawei_reset_targets is not mapping
+          - ansible_play_hosts_all | difference(huawei_reset_targets) | length == 0
+          - "'alibaba_viko_ecs_ansible' not in ansible_play_hosts_all"
+          - (ansible_play_hosts_all | intersect(groups.get('windows', [])) | length) + (ansible_play_hosts_all | intersect(groups.get('linux', [])) | length) == (ansible_play_hosts_all | length)
+          - ansible_play_hosts_all | intersect(groups.get('windows', [])) | intersect(groups.get('linux', [])) | length == 0
+          - huawei_reset_mode != 'remediar' or (huawei_reset_snapshots is mapping and (ansible_play_hosts_all | difference(huawei_reset_snapshots.keys() | list) | length == 0))
+        fail_msg: Revisar el Limit de AAP, los aliases explícitos, los grupos por SO, los snapshots confirmados.
+      delegate_to: localhost
+      run_once: true
+
+    - name: Validar la referencia de snapshot de cada equipo del lote
+      ansible.builtin.assert:
+        that:
+          - huawei_reset_snapshots[item] is string
+          - huawei_reset_snapshots[item] | trim | length > 0
+        fail_msg: "Falta la referencia de snapshot confirmada para {{ item }}."
+      loop: "{{ ansible_play_hosts_all }}"
+      when: huawei_reset_mode == 'remediar'
+      delegate_to: localhost
+      run_once: true
+
+    - name: Validar montura de evidencias en el Execution Environment
+      ansible.builtin.stat:
+        path: "{{ huawei_reset_report_root }}"
+      register: huawei_reset_report_mount
+      delegate_to: localhost
+      run_once: true
+
+    - name: Exigir ruta de reportes disponible
+      ansible.builtin.assert:
+        that:
+          - huawei_reset_report_mount.stat.isdir | default(false)
+          - huawei_reset_report_mount.stat.writeable | default(false)
+        fail_msg: Exponer /viko-reportes del nodo de ejecución al EE con permisos de escritura.
+      delegate_to: localhost
+      run_once: true
+
+    - name: Crear el directorio de evidencias
+      ansible.builtin.file:
+        path: "{{ huawei_reset_report_dir }}"
+        state: directory
+        mode: '0750'
+      delegate_to: localhost
+      run_once: true
+
+    - name: Fijar la ruta del TXT para el host
+      ansible.builtin.set_fact:
+        huawei_reset_evidence: >-
+          {{ huawei_reset_report_dir }}/{{ inventory_hostname | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ huawei_reset_job | regex_replace('[^A-Za-z0-9_.-]', '_') }}.txt
+
+  tasks:
+    - name: Auditar o reinstalar y preservar el resultado individual
+      block:
+        - name: Cargar acceso por alias con el Vault del proyecto
+          ansible.builtin.include_tasks: tasks/vault_accesos.yml
+          no_log: true
+
+        - name: Confirmar que el acceso corresponde al SO del inventario
+          ansible.builtin.assert:
+            that:
+              - _viko_access.family == huawei_reset_platform
+            fail_msg: Revisar la familia de acceso registrada en Vault para este alias.
+          no_log: true
+
+        - name: Procesar CloudResetPwdAgent según el sistema operativo
+          ansible.builtin.include_tasks: "files/huawei-reset/{{ huawei_reset_platform }}.yml"
+
+        - name: Registrar operación completada
+          ansible.builtin.set_fact:
+            huawei_reset_result: >-
+              {{ 'AUDITADO' if huawei_reset_mode == 'auditar' else
+                 ('SERVICIO_VERIFICADO' if 'SERVICIO_VERIFICADO:' in huawei_reset_after_text else 'SIN_HALLAZGO_DEL_AGENTE') }}
+
+      rescue:
+        - name: Registrar la fase interrumpida
+          ansible.builtin.set_fact:
+            huawei_reset_result: ERROR
+            huawei_reset_failure: "{{ ansible_failed_task.name | default('desconocida') }}"
+
+      always:
+        - name: Escribir evidencia TXT por servidor
+          ansible.builtin.copy:
+            dest: "{{ huawei_reset_evidence }}"
+            mode: '0640'
+            content: |
+              Huawei CloudResetPwdAgent | {{ huawei_reset_mode }}
+              Job: {{ awx_job_id | default('local') }}
+              Alias: {{ inventory_hostname }}
+              IP/host: {{ ansible_host | default(inventory_hostname) }}
+              Plataforma: {{ huawei_reset_platform }}
+              Snapshot confirmado: {{ huawei_reset_snapshots.get(inventory_hostname, 'No indicado') }}
+              Resultado: {{ huawei_reset_result | default('INCOMPLETO') }}
+              Fase fallida: {{ huawei_reset_failure | default('Ninguna') }}
+              Paquete previsto para reinstalación: {{ huawei_reset_package.file }} | 3.1.31 | {{ huawei_reset_package.sha256 }}
+
+              === ANTES ===
+              {{ (huawei_reset_before | default({})).stdout | default((huawei_reset_before | default({})).output | default([]) | join('\n')) }}
+              {{ (huawei_reset_before | default({})).stderr | default('') }}
+
+              === RESULTADO Y DESPUÉS ===
+              {{ (huawei_reset_after | default({})).stdout | default((huawei_reset_after | default({})).output | default([]) | join('\n')) }}
+              {{ (huawei_reset_after | default({})).stderr | default('') }}
+              {% for error in (huawei_reset_after | default({})).error | default([]) %}
+              {{ (error.exception | default({})).message | default(error | string) }}
+              {% endfor %}
+          delegate_to: localhost
+
+        - name: Marcar fallo del servidor y detener el lote de remediación
+          ansible.builtin.fail:
+            msg: "Falló {{ huawei_reset_failure }}. Revisar {{ huawei_reset_evidence }}."
+          when: huawei_reset_result | default('ERROR') == 'ERROR'

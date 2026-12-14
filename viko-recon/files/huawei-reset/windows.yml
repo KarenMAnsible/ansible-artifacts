@@ -1,0 +1,74 @@
+---
+- name: Revisar servicios y JAR del agente Windows
+  ansible.windows.win_powershell:
+    script: "{{ lookup('ansible.builtin.file', huawei_reset_scripts ~ '/windows.ps1') }}"
+    parameters:
+      Mode: auditar
+  register: huawei_reset_before
+  ignore_unreachable: true
+
+- name: Confirmar que se pudo auditar el equipo Windows
+  ansible.builtin.assert:
+    that: not (huawei_reset_before.unreachable | default(false))
+    fail_msg: WinRM no disponible para la auditoría.
+
+- name: Preparar paquete y ejecutar reinstalación Windows
+  when: huawei_reset_mode == 'remediar'
+  block:
+    - name: Comprobar disponibilidad del ZIP Windows en el EE
+      ansible.builtin.stat:
+        path: "{{ huawei_reset_package_dir }}/{{ huawei_reset_package.file }}"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      register: huawei_reset_zip
+
+    - name: Exigir que el ZIP Windows coincida con el SHA-256 aprobado
+      ansible.builtin.assert:
+        that: huawei_reset_zip.stat.checksum | default('') == huawei_reset_package.sha256
+
+    - name: Crear directorio temporal Windows
+      ansible.windows.win_tempfile:
+        state: directory
+        path: C:\Windows\Temp
+        prefix: huawei-reset-
+      register: huawei_reset_stage
+      ignore_unreachable: true
+
+    - name: Confirmar creación del directorio temporal Windows
+      ansible.builtin.assert:
+        that: huawei_reset_stage.path is defined
+
+    - name: Copiar el ZIP Windows
+      ansible.windows.win_copy:
+        src: "{{ huawei_reset_package_dir }}/{{ huawei_reset_package.file }}"
+        dest: '{{ huawei_reset_stage.path }}\agent.zip'
+      register: huawei_reset_transfer
+      ignore_unreachable: true
+
+    - name: Confirmar transferencia del ZIP Windows
+      ansible.builtin.assert:
+        that: not (huawei_reset_transfer.unreachable | default(false))
+
+    - name: Reinstalar en limpio y asegurar el servicio Windows
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', huawei_reset_scripts ~ '/windows.ps1') }}"
+        parameters:
+          Mode: remediar
+          Stage: "{{ huawei_reset_stage.path }}"
+          Sha256: "{{ huawei_reset_package.sha256 }}"
+          Recover: "{{ inventory_hostname in huawei_reset_recovery_hosts }}"
+        error_action: stop
+      register: huawei_reset_after
+      ignore_unreachable: true
+
+    - name: Confirmar que se recibió la verificación final Windows
+      ansible.builtin.assert:
+        that: not (huawei_reset_after.unreachable | default(false))
+
+  always:
+    - name: Retirar los archivos temporales Windows
+      ansible.windows.win_file:
+        path: "{{ huawei_reset_stage.path }}"
+        state: absent
+      when: (huawei_reset_stage | default({})).path is defined
+      ignore_unreachable: true

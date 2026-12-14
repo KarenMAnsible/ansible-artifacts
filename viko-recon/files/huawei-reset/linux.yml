@@ -1,0 +1,80 @@
+---
+- name: Revisar servicios y JAR del agente Linux
+  ansible.builtin.script:
+    cmd: "{{ huawei_reset_scripts }}/linux.sh auditar"
+    executable: /bin/bash
+  become: true
+  register: huawei_reset_before
+  changed_when: false
+  ignore_unreachable: true
+
+- name: Confirmar que se pudo auditar el equipo Linux
+  ansible.builtin.assert:
+    that:
+      - not (huawei_reset_before.unreachable | default(false))
+    fail_msg: SSH no disponible para la auditoría.
+
+- name: Preparar paquete y ejecutar reinstalación Linux
+  when: huawei_reset_mode == 'remediar'
+  block:
+    - name: Comprobar disponibilidad del ZIP Linux en el EE
+      ansible.builtin.stat:
+        path: "{{ huawei_reset_package_dir }}/{{ huawei_reset_package.file }}"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      register: huawei_reset_zip
+
+    - name: Exigir que el ZIP Linux coincida con el SHA-256 aprobado
+      ansible.builtin.assert:
+        that: huawei_reset_zip.stat.checksum | default('') == huawei_reset_package.sha256
+
+    - name: Crear directorio temporal Linux
+      ansible.builtin.tempfile:
+        state: directory
+        path: /var/tmp
+        prefix: huawei-reset-
+      become: true
+      register: huawei_reset_stage
+      ignore_unreachable: true
+
+    - name: Confirmar creación del directorio temporal Linux
+      ansible.builtin.assert:
+        that: huawei_reset_stage.path is defined
+
+    - name: Copiar el ZIP Linux
+      ansible.builtin.copy:
+        src: "{{ huawei_reset_package_dir }}/{{ huawei_reset_package.file }}"
+        dest: "{{ huawei_reset_stage.path }}/agent.zip"
+        mode: '0600'
+      become: true
+      register: huawei_reset_transfer
+      ignore_unreachable: true
+
+    - name: Confirmar transferencia del ZIP Linux
+      ansible.builtin.assert:
+        that: not (huawei_reset_transfer.unreachable | default(false))
+
+    - name: Reinstalar en limpio y asegurar el servicio Linux
+      ansible.builtin.script:
+        cmd: >-
+          {{ huawei_reset_scripts }}/linux.sh remediar {{ huawei_reset_stage.path | quote }}
+          {{ huawei_reset_package.sha256 }}
+          {{ 'si' if inventory_hostname in huawei_reset_recovery_hosts else 'no' }}
+        executable: /bin/bash
+      become: true
+      register: huawei_reset_after
+      changed_when: "'CAMBIO=SI' in (huawei_reset_after.stdout | default(''))"
+      ignore_unreachable: true
+
+    - name: Confirmar que se recibió la verificación final Linux
+      ansible.builtin.assert:
+        that: not (huawei_reset_after.unreachable | default(false))
+
+  always:
+    - name: Retirar los archivos temporales Linux
+      ansible.builtin.file:
+        path: "{{ huawei_reset_stage.path }}"
+        state: absent
+      become: true
+      when: (huawei_reset_stage | default({})).path is defined
+      ignore_unreachable: true
