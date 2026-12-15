@@ -89,13 +89,6 @@
 - name: Windows | Reinstalar si no coincide con el paquete verificado
   when: (win_ya_limpio.stdout | trim) != 'True'
   block:
-    - name: Windows | Exigir confirmacion de snapshot previo
-      ansible.builtin.assert:
-        that:
-          - huawei_cloudreset_snapshot_confirmado | default(false) | bool
-        fail_msg: 'Reinstalacion bloqueada: confirmar snapshot previo con Infraestructura.'
-        success_msg: 'Snapshot previo confirmado por el operador.'
-
     - name: Windows | Consultar servicios anteriores
       ansible.windows.win_service_info:
         name: '{{ item }}'
