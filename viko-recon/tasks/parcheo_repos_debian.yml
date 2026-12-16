@@ -1,0 +1,117 @@
+---
+- name: APT | inicializar configuracion compartida
+  ansible.builtin.set_fact:
+    patch_repository_warnings: []
+    patch_apt_options: []
+
+- name: APT | actualizar metadata estrictamente
+  ansible.builtin.command: apt-get -o APT::Update::Error-Mode=any update
+  register: patch_apt_refresh
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: APT | recuperar repositorio Instana con error
+  when: patch_apt_refresh.rc != 0
+  block:
+    - name: APT | confirmar error conocido de Instana
+      ansible.builtin.assert:
+        that:
+          - "'packages.instana.io' in patch_apt_refresh.stderr"
+          - "'401' in patch_apt_refresh.stderr"
+        fail_msg: "Error APT distinto al caso conocido de Instana."
+
+    - name: APT | crear espacio temporal
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: viko-apt-
+      register: patch_apt_workspace
+
+    - name: APT | preparar repositorios aislados
+      ansible.builtin.shell: |
+        python3 - <<'PYCODE'
+        from pathlib import Path
+        from urllib.parse import urlsplit
+        import shutil
+        import os
+        import re
+
+        root = Path(os.environ['VIKO_APT_DIR'])
+        root.chmod(0o755)
+
+        dest = root / 'sources'
+        dest.mkdir(mode=0o755)
+
+        lists = root / 'lists'
+        lists.mkdir(mode=0o755)
+
+        excluded = 0
+
+        for p in Path('/etc/apt/sources.list.d').iterdir():
+            if p.suffix not in ('.list', '.sources'):
+                continue
+
+            if not p.is_file():
+                continue
+
+            content = p.read_text()
+
+            lines = [
+                x.strip() for x in content.splitlines()
+                if x.strip() and not x.lstrip().startswith('#')
+            ]
+
+            if p.suffix == '.list' and lines:
+                urls = [
+                    re.findall(r'https?://[^ ]+', x)
+                    for x in lines
+                ]
+
+                if all(
+                    u and all(
+                        urlsplit(v).hostname == 'packages.instana.io'
+                        for v in u
+                    )
+                    for u in urls
+                ):
+                    excluded += 1
+                    continue
+
+            shutil.copyfile(p, dest / p.name)
+            (dest / p.name).chmod(0o600)
+
+        if excluded == 0:
+            raise SystemExit(
+                'No se encontro repositorio Instana aislable'
+            )
+
+        print(excluded)
+        PYCODE
+      environment:
+        VIKO_APT_DIR: "{{ patch_apt_workspace.path }}"
+      register: patch_instana_excluded
+      no_log: true
+
+    - name: APT | definir configuracion temporal
+      ansible.builtin.set_fact:
+        patch_apt_options:
+          - -o
+          - "Dir::Etc::sourceparts={{ patch_apt_workspace.path }}/sources"
+          - -o
+          - "Dir::State::lists={{ patch_apt_workspace.path }}/lists"
+
+    - name: APT | reintentar metadata sin Instana
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['apt-get'] + patch_apt_options
+            + ['-o', 'APT::Update::Error-Mode=any', 'update']
+          }}
+      changed_when: false
+      no_log: true
+
+    - name: APT | registrar advertencia
+      ansible.builtin.set_fact:
+        patch_repository_warnings:
+          - "Instana excluido temporalmente por HTTP 401."
+          - "Archivos originales de repositorios conservados."

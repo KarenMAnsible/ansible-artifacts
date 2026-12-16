@@ -1,0 +1,130 @@
+---
+- name: Kernel | validar plataforma y autorizacion
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Ubuntu'
+      - ansible_distribution_major_version == '24'
+      - ansible_architecture == 'x86_64'
+      - patch_allow_kernel | bool
+      - patch_reboot | bool
+      - patch_kernel_vendor_confirmed | default(false) | bool
+      - patch_target_kernel | default('') is match('^6[.]8[.]0-[0-9]+-generic$')
+      - patch_target_kernel != ansible_kernel
+      - patch_kernel_support_case | default('') | trim | length > 0
+      - patch_snapshot_id | default('') | trim | length > 0
+      - patch_change_id | default('') | trim | length > 0
+      - patch_snapshot_id != 'NO_VERIFICADO_POR_AAP'
+      - patch_change_id != 'NO_VERIFICADO_POR_AAP'
+    fail_msg: "Plataforma no admitida o autorizacion incompleta."
+
+- name: Kernel | validar compatibilidad Trend
+  ansible.builtin.assert:
+    that:
+      - patch_trend_detected | bool
+      - patch_trend_service.rc == 0
+      - patch_trend_catalog.status | default(0) == 200
+      - patch_target_kernel in patch_trend_supported_kernels
+    fail_msg: "Compatibilidad Trend no confirmada."
+
+- name: Kernel | registrar autorizacion
+  ansible.builtin.set_fact:
+    patch_kernel_authorization:
+      kernel_actual: "{{ ansible_kernel }}"
+      kernel_objetivo: "{{ patch_target_kernel }}"
+      agente_trend: "{{ patch_trend_version.stdout }}"
+      caso_fabricante: "{{ patch_kernel_support_case }}"
+      snapshot: "{{ patch_snapshot_id }}"
+      cambio: "{{ patch_change_id }}"
+      catalogo_validado: true
+
+- name: Kernel | comprobar espacio disponible
+  ansible.builtin.command:
+    argv:
+      - df
+      - -B1
+      - --output=avail
+      - "{{ item }}"
+  loop:
+    - /
+    - /boot
+  register: patch_kernel_disk
+  changed_when: false
+
+- name: Kernel | exigir espacio suficiente
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines[-1] | trim | int >= 2147483648
+    fail_msg: "Espacio insuficiente para actualizar el kernel."
+  loop: "{{ patch_kernel_disk.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Kernel | comprobar imagen de recuperacion
+  ansible.builtin.stat:
+    path: "/boot/vmlinuz-{{ ansible_kernel }}"
+  register: patch_kernel_previous_image
+
+- name: Kernel | comprobar initramfs anterior
+  ansible.builtin.stat:
+    path: "/boot/initrd.img-{{ ansible_kernel }}"
+  register: patch_kernel_previous_initrd
+
+- name: Kernel | exigir archivos de recuperacion
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_previous_image.stat.exists
+      - patch_kernel_previous_initrd.stat.exists
+    fail_msg: "No se encontraron los archivos del kernel anterior."
+
+- name: Kernel | consultar proteccion Trend inicial
+  ansible.builtin.command:
+    argv:
+      - /opt/ds_agent/dsa_query
+      - -c
+      - GetAgentStatus
+  become: true
+  register: patch_kernel_trend_pre
+  changed_when: false
+  no_log: true
+
+- name: Kernel | extraer estado seguro de Trend
+  ansible.builtin.set_fact:
+    patch_kernel_pre_agent_state: >-
+      {{ patch_kernel_trend_pre.stdout
+         | regex_findall('(?m)^AgentStatus[.]agentState: *([^ ]+)$')
+         | first | default('UNKNOWN') }}
+    patch_kernel_pre_checked: >-
+      {{ patch_kernel_trend_pre.stdout
+         | regex_findall('(?m)^AgentStatus[.]driverChecked: *([0-9]+)')
+         | first | default('0') | int }}
+    patch_kernel_pre_hooked: >-
+      {{ patch_kernel_trend_pre.stdout
+         | regex_findall('(?m)^AgentStatus[.]driverHooked: *([0-9]+)')
+         | first | default('0') | int }}
+  no_log: true
+
+- name: Kernel | exigir proteccion inicial operativa
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_pre_agent_state == 'green'
+      - patch_kernel_pre_checked | int > 0
+      - patch_kernel_pre_checked | int == patch_kernel_pre_hooked | int
+    fail_msg: "Trend no presenta un estado inicial satisfactorio."
+
+- name: Kernel | validar configuracion GRUB
+  ansible.builtin.command:
+    argv:
+      - grub-script-check
+      - /boot/grub/grub.cfg
+  become: true
+  changed_when: false
+
+- name: Kernel | comprobar entrada de recuperacion
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -F
+      - "vmlinuz-{{ ansible_kernel }}"
+      - /boot/grub/grub.cfg
+  become: true
+  changed_when: false

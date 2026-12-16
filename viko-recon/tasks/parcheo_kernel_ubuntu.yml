@@ -1,0 +1,173 @@
+---
+- name: Kernel Ubuntu | preparar paquetes autorizados
+  ansible.builtin.set_fact:
+    patch_kernel_abi: "{{ patch_target_kernel | regex_replace('-generic$', '') }}"
+
+- name: Kernel Ubuntu | definir paquetes exactos
+  ansible.builtin.set_fact:
+    patch_kernel_package_version: >-
+      {{ patch_kernel_abi }}.{{ patch_kernel_abi.split('-')[-1] }}
+    patch_kernel_requested_packages:
+      - "linux-image-{{ patch_target_kernel }}"
+      - "linux-modules-{{ patch_target_kernel }}"
+      - "linux-modules-extra-{{ patch_target_kernel }}"
+      - "linux-headers-{{ patch_target_kernel }}"
+      - "linux-headers-{{ patch_kernel_abi }}"
+    patch_kernel_allowed_dependencies:
+      - linux-libc-dev
+      - linux-tools-common
+
+- name: Kernel Ubuntu | construir transaccion exacta
+  ansible.builtin.set_fact:
+    patch_kernel_install_args: >-
+      {{
+        (patch_kernel_requested_packages + patch_kernel_allowed_dependencies)
+        | map('regex_replace', '$', '=' ~ patch_kernel_package_version)
+        | list
+      }}
+
+- name: Kernel Ubuntu | comprobar integridad dpkg
+  ansible.builtin.command: dpkg --audit
+  become: true
+  register: patch_kernel_dpkg_audit
+  changed_when: false
+
+- name: Kernel Ubuntu | exigir paquetes consistentes
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_dpkg_audit.stdout | trim | length == 0
+
+- name: Kernel Ubuntu | simular instalacion exacta
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['apt-get'] + patch_apt_options
+        + ['-s', '--no-remove', 'install']
+        + patch_kernel_install_args
+      }}
+  become: true
+  environment:
+    LC_ALL: C
+  register: patch_kernel_simulation
+  changed_when: false
+
+- name: Kernel Ubuntu | identificar paquetes de la transaccion
+  ansible.builtin.set_fact:
+    patch_kernel_simulated_packages: >-
+      {{
+        patch_kernel_simulation.stdout
+        | regex_findall('(?m)^Inst ([^ ]+) ')
+        | unique | list
+      }}
+
+- name: Kernel Ubuntu | impedir cambios fuera del alcance
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_simulation.stdout_lines | select('match', '^Remv ') | list | length == 0
+      - >-
+        patch_kernel_simulated_packages
+        | difference(
+            patch_kernel_requested_packages
+            + patch_kernel_allowed_dependencies
+          )
+        | length == 0
+    fail_msg: "La simulacion incluye paquetes no autorizados."
+
+- name: Kernel Ubuntu | mostrar simulacion aprobada
+  ansible.builtin.debug:
+    msg:
+      kernel_objetivo: "{{ patch_target_kernel }}"
+      version_paquetes: "{{ patch_kernel_package_version }}"
+      paquetes: "{{ patch_kernel_simulated_packages }}"
+      instalacion: "NO_EJECUTADA"
+
+- name: Kernel Ubuntu | extraer versiones simuladas
+  ansible.builtin.set_fact:
+    patch_kernel_simulated_versions: >-
+      {{
+        patch_kernel_simulation.stdout
+        | regex_findall('(?m)^Inst [^ ]+ (?:[[][^]]+[]] )?[(]([^ ]+) ')
+        | unique | list
+      }}
+
+- name: Kernel Ubuntu | exigir version autorizada
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_simulated_versions | length > 0
+      - >-
+        patch_kernel_simulated_versions
+        | difference([patch_kernel_package_version])
+        | length == 0
+    fail_msg: "La simulacion contiene versiones fuera del alcance."
+
+- name: Kernel Ubuntu | registrar modo de ejecucion
+  ansible.builtin.debug:
+    msg:
+      solo_simulacion: "{{ patch_kernel_dry_run | default(true) | bool }}"
+      kernel_objetivo: "{{ patch_target_kernel }}"
+      version_autorizada: "{{ patch_kernel_package_version }}"
+
+- name: Kernel Ubuntu | instalar exclusivamente paquetes autorizados
+  ansible.builtin.command:
+    argv: >-
+      {{
+        [
+          'apt-get'
+        ] + patch_apt_options + [
+          '-y',
+          '--no-remove',
+          '-o', 'Dpkg::Options::=--force-confdef',
+          '-o', 'Dpkg::Options::=--force-confold',
+          'install'
+        ]
+        + patch_kernel_install_args
+      }}
+  become: true
+  environment:
+    LC_ALL: C
+    DEBIAN_FRONTEND: noninteractive
+  register: patch_kernel_installation
+  when: not (patch_kernel_dry_run | default(true) | bool)
+
+- name: Kernel Ubuntu | comprobar archivos de arranque
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "/boot/vmlinuz-{{ patch_target_kernel }}"
+    - "/boot/initrd.img-{{ patch_target_kernel }}"
+    - "/boot/vmlinuz-{{ ansible_kernel }}"
+    - "/boot/initrd.img-{{ ansible_kernel }}"
+  register: patch_kernel_boot_files
+  when: not (patch_kernel_dry_run | default(true) | bool)
+
+- name: Kernel Ubuntu | exigir archivos de ambos kernels
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.size | int > 0
+    fail_msg: "Archivos de arranque incompletos. No reiniciar."
+  loop: "{{ patch_kernel_boot_files.results }}"
+  when: not (patch_kernel_dry_run | default(true) | bool)
+
+- name: Kernel Ubuntu | validar GRUB despues de instalar
+  ansible.builtin.command:
+    argv:
+      - grub-script-check
+      - /boot/grub/grub.cfg
+  become: true
+  changed_when: false
+  when: not (patch_kernel_dry_run | default(true) | bool)
+
+- name: Kernel Ubuntu | verificar entradas de ambos kernels
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -F
+      - "vmlinuz-{{ item }}"
+      - /boot/grub/grub.cfg
+  loop:
+    - "{{ ansible_kernel }}"
+    - "{{ patch_target_kernel }}"
+  become: true
+  changed_when: false
+  when: not (patch_kernel_dry_run | default(true) | bool)

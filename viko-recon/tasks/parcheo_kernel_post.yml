@@ -1,0 +1,128 @@
+---
+- name: Kernel POST | comprobar kernel activo
+  ansible.builtin.command: uname -r
+  register: patch_kernel_active
+  changed_when: false
+
+- name: Kernel POST | exigir kernel autorizado
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_active.stdout | trim == patch_target_kernel
+    fail_msg: "El kernel activo no coincide con el autorizado."
+
+- name: Kernel POST | esperar proteccion efectiva Trend
+  ansible.builtin.command:
+    argv:
+      - /opt/ds_agent/dsa_query
+      - -c
+      - GetAgentStatus
+  become: true
+  register: patch_kernel_trend_post
+  changed_when: false
+  no_log: true
+  retries: 20
+  delay: 15
+  until:
+    - patch_kernel_trend_post.rc == 0
+    - >-
+      'green' in (
+        patch_kernel_trend_post.stdout
+        | regex_findall('(?m)^AgentStatus[.]agentState: *([^ ]+)$')
+      )
+    - >-
+      (
+        patch_kernel_trend_post.stdout
+        | regex_findall('(?m)^AgentStatus[.]driverChecked: *([0-9]+)')
+        | first | default('0') | int
+      ) >= (patch_kernel_pre_checked | int)
+    - >-
+      (
+        patch_kernel_trend_post.stdout
+        | regex_findall('(?m)^AgentStatus[.]driverChecked: *([0-9]+)')
+        | first | default('0') | int
+      ) ==
+      (
+        patch_kernel_trend_post.stdout
+        | regex_findall('(?m)^AgentStatus[.]driverHooked: *([0-9]+)')
+        | first | default('0') | int
+      )
+
+- name: Kernel POST | extraer evidencia segura
+  ansible.builtin.set_fact:
+    patch_kernel_post_agent_state: >-
+      {{ patch_kernel_trend_post.stdout
+         | regex_findall('(?m)^AgentStatus[.]agentState: *([^ ]+)$')
+         | first | default('UNKNOWN') }}
+    patch_kernel_post_checked: >-
+      {{ patch_kernel_trend_post.stdout
+         | regex_findall('(?m)^AgentStatus[.]driverChecked: *([0-9]+)')
+         | first | default('0') | int }}
+    patch_kernel_post_hooked: >-
+      {{ patch_kernel_trend_post.stdout
+         | regex_findall('(?m)^AgentStatus[.]driverHooked: *([0-9]+)')
+         | first | default('0') | int }}
+  no_log: true
+
+- name: Kernel POST | verificar servicio Trend
+  ansible.builtin.command: systemctl is-active ds_agent
+  register: patch_kernel_post_service
+  changed_when: false
+
+- name: Kernel POST | comprobar modulos de proteccion
+  ansible.builtin.shell: |
+    for module in dsa_filter dsa_filter_hook tmhook; do
+      grep -q "^${module} " /proc/modules || exit 1
+    done
+  register: patch_kernel_post_modules
+  changed_when: false
+  retries: 12
+  delay: 15
+  until: patch_kernel_post_modules.rc == 0
+
+- name: Kernel POST | consultar servicios fallidos
+  ansible.builtin.command: systemctl --failed --plain --no-legend --no-pager
+  register: patch_kernel_post_services
+  changed_when: false
+
+- name: Kernel POST | identificar nuevos servicios fallidos
+  ansible.builtin.set_fact:
+    patch_kernel_new_failed_services: >-
+      {{
+        (
+          patch_kernel_post_services.stdout
+          | regex_findall('(?m)^ *([^ ]+[.]service) +')
+        )
+        | difference(
+          patch_pre_services.stdout
+          | regex_findall('(?m)^ *([^ ]+[.]service) +')
+        )
+      }}
+
+- name: Kernel POST | consolidar evidencia
+  ansible.builtin.set_fact:
+    patch_kernel_post_evidence:
+      kernel_anterior: "{{ ansible_kernel }}"
+      kernel_autorizado: "{{ patch_target_kernel }}"
+      kernel_activo: "{{ patch_kernel_active.stdout }}"
+      trend_servicio: "{{ patch_kernel_post_service.stdout }}"
+      trend_estado: "{{ patch_kernel_post_agent_state }}"
+      drivers_iniciales: "{{ patch_kernel_pre_checked }}"
+      drivers_verificados: "{{ patch_kernel_post_checked }}"
+      drivers_enganchados: "{{ patch_kernel_post_hooked }}"
+      modulos_esperados_cargados: true
+      nuevos_servicios_fallidos: "{{ patch_kernel_new_failed_services }}"
+
+- name: Kernel POST | mostrar evidencia
+  ansible.builtin.debug:
+    var: patch_kernel_post_evidence
+
+- name: Kernel POST | exigir resultado operativo satisfactorio
+  ansible.builtin.assert:
+    that:
+      - patch_pre_services.rc == 0
+      - patch_kernel_post_agent_state == 'green'
+      - patch_kernel_post_service.stdout | trim == 'active'
+      - patch_kernel_post_checked | int >= patch_kernel_pre_checked | int
+      - patch_kernel_post_checked | int == patch_kernel_post_hooked | int
+      - patch_kernel_new_failed_services | length == 0
+    fail_msg: "Validacion posterior no satisfactoria. Requiere revision."
