@@ -205,6 +205,17 @@
                   - patch_kernel_dry_run | bool
                 fail_msg: "Solo simulacion habilitada durante desarrollo."
 
+            - name: Kernel | restringir instalacion real al piloto
+              ansible.builtin.assert:
+                that:
+                  - inventory_hostname == 'huawei_viko_new_vikowebnew'
+                  - ansible_hostname == 'vikowebnew'
+                  - ansible_kernel == '6.8.0-147-generic'
+                  - patch_target_kernel == '6.8.0-155-generic'
+                  - patch_trend_version.stdout | trim == '20.0.3.31610'
+                fail_msg: "Servidor o versiones fuera del alcance del piloto."
+              when: not (patch_kernel_dry_run | bool)
+
             - name: Kernel | validar autorizacion
               ansible.builtin.include_tasks: tasks/parcheo_kernel_autorizacion.yml
 
@@ -229,8 +240,23 @@
                     apply:
                       become: true
 
-                - name: Kernel | ejecutar simulacion Ubuntu
+                - name: Kernel | ejecutar flujo Ubuntu
                   ansible.builtin.include_tasks: tasks/parcheo_kernel_ubuntu.yml
+
+              rescue:
+                - name: Kernel | registrar fallo durante preparacion o instalacion
+                  ansible.builtin.set_fact:
+                    patch_kernel_recovery_required: >-
+                      {{ patch_kernel_recovery_required | default(false) | bool }}
+                    patch_kernel_install_failure_task: "{{ ansible_failed_task.name }}"
+
+                - name: Kernel | detener instalacion fallida
+                  ansible.builtin.fail:
+                    msg: >-
+                      Fallo durante preparacion o instalacion del kernel.
+                      Tarea: {{ patch_kernel_install_failure_task }}.
+                      No ejecutar reinicios adicionales.
+                      Revisar estado de paquetes y GRUB.
 
               always:
                 - name: Kernel | eliminar configuracion APT temporal
@@ -553,12 +579,13 @@
               {{ patch_kernel_app_evidence | default({}) | to_nice_json }}
               Evidencia de recuperacion:
               {{ patch_kernel_recovery_evidence | default({}) | to_nice_json }}
+              Fallo durante instalacion: {{ patch_kernel_install_failure_task | default('NO_APLICA') }}
               Recuperacion requiere revision: {{ patch_kernel_recovery_required | default(false) }}
               Validacion funcional de aplicaciones: {{ 'NO_APLICA_SIMULACION' if patch_allow_kernel | bool and patch_kernel_dry_run | bool else 'PENDIENTE' }}
 
               Flujo kernel solicitado: {{ patch_allow_kernel | bool }}
               Kernel inicial: {{ ansible_kernel | default('N/A') }}
-              Reinicio Linux requerido: {{ patch_reboot_status | default('NO_APLICA') }}
+              Reinicio Linux requerido: {{ patch_reboot_initial_status | default('NO_APLICA') }}
               Reinicio Linux ejecutado: {{ patch_linux_reboot.rebooted | default(false) }}
               Validaciones posteriores Linux:
               {{ patch_post_evidence | default({}) | to_nice_json }}
