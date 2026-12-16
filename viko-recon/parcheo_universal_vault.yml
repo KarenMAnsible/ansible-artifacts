@@ -198,12 +198,14 @@
         - name: Kernel | ejecutar flujo independiente
           when: patch_allow_kernel | bool
           block:
-            - name: Kernel | impedir instalacion durante desarrollo
+            - name: Kernel | validar plataforma del flujo controlado
               ansible.builtin.assert:
                 that:
                   - _viko_access.family == 'linux'
-                  - patch_kernel_dry_run | bool
-                fail_msg: "Solo simulacion habilitada durante desarrollo."
+                  - ansible_distribution == 'Ubuntu'
+                  - ansible_distribution_major_version == '24'
+                  - ansible_architecture == 'x86_64'
+                fail_msg: "Plataforma fuera del alcance del flujo controlado."
 
             - name: Kernel | restringir instalacion real al piloto
               ansible.builtin.assert:
