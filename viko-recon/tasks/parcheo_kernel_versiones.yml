@@ -1,0 +1,53 @@
+---
+- name: Kernel versiones | consultar paquetes objetivo
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['apt-cache'] + patch_apt_options
+        + ['policy', item]
+      }}
+  loop:
+    - "linux-image-{{ patch_target_kernel }}"
+    - "linux-modules-{{ patch_target_kernel }}"
+    - "linux-modules-extra-{{ patch_target_kernel }}"
+    - "linux-headers-{{ patch_target_kernel }}"
+    - "linux-headers-{{ patch_target_kernel | regex_replace('-generic$', '') }}"
+    - linux-libc-dev
+    - linux-tools-common
+  environment:
+    LC_ALL: C
+  register: patch_kernel_package_policies
+  changed_when: false
+
+- name: Kernel versiones | inicializar mapa
+  ansible.builtin.set_fact:
+    patch_kernel_package_versions: {}
+
+- name: Kernel versiones | registrar candidatos
+  ansible.builtin.set_fact:
+    patch_kernel_package_versions: >-
+      {{
+        patch_kernel_package_versions | combine({
+          item.item: (
+            item.stdout
+            | regex_findall('(?m)^ *Candidate: *([^ ]+)$')
+            | first | default('NO_DISPONIBLE')
+          )
+        })
+      }}
+  loop: "{{ patch_kernel_package_policies.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Kernel versiones | comprobar disponibilidad
+  ansible.builtin.assert:
+    that:
+      - item.value not in ['NO_DISPONIBLE', '(none)', '']
+    fail_msg: "Sin candidato disponible para {{ item.key }}"
+  loop: "{{ patch_kernel_package_versions | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Kernel versiones | mostrar mapa de candidatos
+  ansible.builtin.debug:
+    var: patch_kernel_package_versions

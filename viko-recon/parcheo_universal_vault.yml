@@ -57,6 +57,10 @@
       ansible.builtin.set_fact:
         patch_final_status: NO_DETERMINADO
         patch_execution_failed: false
+        patch_reboot_status: NO_EVALUADO
+        patch_reboot_initial_status: NO_EVALUADO
+        patch_updates_status: NO_EVALUADAS
+        patch_operational_status: NO_EVALUADO
 
     - name: Ejecutar parcheo universal controlado
       block:
@@ -207,61 +211,24 @@
                   - ansible_architecture == 'x86_64'
                 fail_msg: "Plataforma fuera del alcance del flujo controlado."
 
-            - name: Kernel | restringir instalacion real al piloto
-              ansible.builtin.assert:
-                that:
-                  - inventory_hostname == 'huawei_viko_new_vikowebnew'
-                  - ansible_hostname == 'vikowebnew'
-                  - ansible_kernel == '6.8.0-147-generic'
-                  - patch_target_kernel == '6.8.0-155-generic'
-                  - patch_trend_version.stdout | trim == '20.0.3.31610'
-                fail_msg: "Servidor o versiones fuera del alcance del piloto."
-              when: not (patch_kernel_dry_run | bool)
-
-            - name: Kernel | validar autorizacion
-              ansible.builtin.include_tasks: tasks/parcheo_kernel_autorizacion.yml
-
-            - name: Kernel | registrar evidencia inicial Trend
-              ansible.builtin.set_fact:
-                patch_trend_evidence:
-                  agente: "{{ patch_trend_detected }}"
-                  version: "{{ patch_trend_version.stdout }}"
-                  kernel_actual: "{{ ansible_kernel }}"
-                  kernel_objetivo: "{{ patch_target_kernel }}"
-                  catalogo_validado: true
-                  estado_agente: "{{ patch_kernel_pre_agent_state }}"
-                  drivers_verificados: "{{ patch_kernel_pre_checked }}"
-                  drivers_enganchados: "{{ patch_kernel_pre_hooked }}"
-                  ksp: PENDIENTE_VALIDACION_EFECTIVA
-
-            - name: Kernel | preparar repositorios y simular
+            - name: Kernel | detectar objetivo automaticamente
+              when: patch_target_kernel | default('') | length == 0
               block:
-                - name: Kernel | preparar repositorios APT
+                - name: Kernel AUTO | preparar repositorios
                   ansible.builtin.include_tasks: tasks/parcheo_repos_debian.yml
                   args:
                     apply:
                       become: true
 
-                - name: Kernel | ejecutar flujo Ubuntu
-                  ansible.builtin.include_tasks: tasks/parcheo_kernel_ubuntu.yml
+                - name: Kernel AUTO | detectar candidato
+                  ansible.builtin.include_tasks: tasks/parcheo_kernel_detectar_ubuntu.yml
 
-              rescue:
-                - name: Kernel | registrar fallo durante preparacion o instalacion
+                - name: Kernel AUTO | establecer objetivo
                   ansible.builtin.set_fact:
-                    patch_kernel_recovery_required: >-
-                      {{ patch_kernel_recovery_required | default(false) | bool }}
-                    patch_kernel_install_failure_task: "{{ ansible_failed_task.name }}"
-
-                - name: Kernel | detener instalacion fallida
-                  ansible.builtin.fail:
-                    msg: >-
-                      Fallo durante preparacion o instalacion del kernel.
-                      Tarea: {{ patch_kernel_install_failure_task }}.
-                      No ejecutar reinicios adicionales.
-                      Revisar estado de paquetes y GRUB.
+                    patch_target_kernel: "{{ patch_kernel_auto_selection.objetivo }}"
 
               always:
-                - name: Kernel | eliminar configuracion APT temporal
+                - name: Kernel AUTO | limpiar repositorios temporales
                   ansible.builtin.file:
                     path: "{{ patch_apt_workspace.path }}"
                     state: absent
@@ -270,61 +237,136 @@
                     - patch_apt_workspace is defined
                     - patch_apt_workspace.path is defined
 
-            - name: Kernel | registrar resultado de simulacion
-              ansible.builtin.set_fact:
-                patch_final_status: SIMULACION_KERNEL_SATISFACTORIA
-                patch_updates_status: NO_EJECUTADAS
-                patch_operational_status: NO_INTERVENIDO
-                patch_reboot_initial_status: NO_EVALUADO
-                patch_reboot_status: NO_EJECUTADO
-              when: patch_kernel_dry_run | bool
+            - name: Kernel | validar objetivo ya activo
+              ansible.builtin.include_tasks: tasks/parcheo_kernel_existente.yml
+              when:
+                - patch_target_kernel | default('') == ansible_kernel
 
-            - name: Kernel | completar actualizacion autorizada
-              when: not (patch_kernel_dry_run | bool)
+            - name: Kernel | procesar objetivo diferente al activo
+              when: patch_target_kernel | default('') != ansible_kernel
               block:
-                - name: Kernel | seleccionar arranque autorizado
-                  ansible.builtin.include_tasks: tasks/parcheo_kernel_arranque.yml
+                - name: Kernel | restringir instalacion real al piloto
+                  ansible.builtin.assert:
+                    that:
+                      - inventory_hostname == 'huawei_viko_new_vikowebnew'
+                      - ansible_hostname == 'vikowebnew'
+                      - ansible_kernel == '6.8.0-147-generic'
+                      - patch_target_kernel == '6.8.0-155-generic'
+                      - patch_trend_version.stdout | trim == '20.0.3.31610'
+                    fail_msg: "Servidor o versiones fuera del alcance del piloto."
+                  when: not (patch_kernel_dry_run | bool)
 
-                - name: Kernel | registrar reinicio requerido
+                - name: Kernel | validar autorizacion
+                  ansible.builtin.include_tasks: tasks/parcheo_kernel_autorizacion.yml
+
+                - name: Kernel | registrar evidencia inicial Trend
                   ansible.builtin.set_fact:
-                    patch_reboot_initial_status: REQUERIDO
-                    patch_reboot_status: REQUERIDO
+                    patch_trend_evidence:
+                      agente: "{{ patch_trend_detected }}"
+                      version: "{{ patch_trend_version.stdout }}"
+                      kernel_actual: "{{ ansible_kernel }}"
+                      kernel_objetivo: "{{ patch_target_kernel }}"
+                      catalogo_validado: true
+                      estado_agente: "{{ patch_kernel_pre_agent_state }}"
+                      drivers_verificados: "{{ patch_kernel_pre_checked }}"
+                      drivers_enganchados: "{{ patch_kernel_pre_hooked }}"
+                      ksp: PENDIENTE_VALIDACION_EFECTIVA
 
-                - name: Kernel | reiniciar servidor
-                  ansible.builtin.reboot:
-                    reboot_timeout: 3600
-                    post_reboot_delay: 60
-                  become: true
-                  register: patch_linux_reboot
+                - name: Kernel | preparar repositorios y simular
+                  block:
+                    - name: Kernel | preparar repositorios APT
+                      ansible.builtin.include_tasks: tasks/parcheo_repos_debian.yml
+                      args:
+                        apply:
+                          become: true
 
-                - name: Kernel | validar estado posterior
-                  ansible.builtin.include_tasks: tasks/parcheo_kernel_post.yml
+                    - name: Kernel | ejecutar flujo Ubuntu
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_ubuntu.yml
 
-                - name: Kernel | validar aplicaciones Vikoweb
-                  ansible.builtin.include_tasks: tasks/parcheo_kernel_apps.yml
-                  when: inventory_hostname == 'huawei_viko_new_vikowebnew'
+                  rescue:
+                    - name: Kernel | registrar fallo durante preparacion o instalacion
+                      ansible.builtin.set_fact:
+                        patch_kernel_recovery_required: >-
+                          {{ patch_kernel_recovery_required | default(false) | bool }}
+                        patch_kernel_install_failure_task: "{{ ansible_failed_task.name }}"
 
-                - name: Kernel | consolidar arranque validado
-                  ansible.builtin.include_tasks: tasks/parcheo_kernel_grub_final.yml
+                    - name: Kernel | detener instalacion fallida
+                      ansible.builtin.fail:
+                        msg: >-
+                          Fallo durante preparacion o instalacion del kernel.
+                          Tarea: {{ patch_kernel_install_failure_task }}.
+                          No ejecutar reinicios adicionales.
+                          Revisar estado de paquetes y GRUB.
 
-                - name: Kernel | registrar resultado tecnico
+                  always:
+                    - name: Kernel | eliminar configuracion APT temporal
+                      ansible.builtin.file:
+                        path: "{{ patch_apt_workspace.path }}"
+                        state: absent
+                      become: true
+                      when:
+                        - patch_apt_workspace is defined
+                        - patch_apt_workspace.path is defined
+
+                - name: Kernel | registrar resultado de simulacion
                   ansible.builtin.set_fact:
-                    patch_final_status: KERNEL_ACTUALIZADO_VALIDACION_APP_PENDIENTE
-                    patch_updates_status: KERNEL_OBJETIVO_INSTALADO
-                    patch_operational_status: VALIDACION_TECNICA_SATISFACTORIA
-                    patch_reboot_status: EJECUTADO
+                    patch_final_status: SIMULACION_KERNEL_SATISFACTORIA
+                    patch_updates_status: NO_EJECUTADAS
+                    patch_operational_status: NO_INTERVENIDO
+                    patch_reboot_initial_status: NO_EVALUADO
+                    patch_reboot_status: NO_EJECUTADO
+                  when: patch_kernel_dry_run | bool
 
-              rescue:
-                - name: Kernel | registrar incidente de arranque
-                  ansible.builtin.set_fact:
-                    patch_kernel_recovery_required: true
+                - name: Kernel | completar actualizacion autorizada
+                  when: not (patch_kernel_dry_run | bool)
+                  block:
+                    - name: Kernel | seleccionar arranque autorizado
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_arranque.yml
 
-                - name: Kernel | detener ante fallo
-                  ansible.builtin.fail:
-                    msg: >-
-                      Actualizacion de kernel no satisfactoria.
-                      Revisar consola, GRUB y Trend.
-                      No ejecutar reinicios adicionales automaticamente.
+                    - name: Kernel | registrar reinicio requerido
+                      ansible.builtin.set_fact:
+                        patch_reboot_initial_status: REQUERIDO
+                        patch_reboot_status: REQUERIDO
+
+                    - name: Kernel | reiniciar servidor
+                      ansible.builtin.reboot:
+                        reboot_timeout: 3600
+                        post_reboot_delay: 60
+                      become: true
+                      register: patch_linux_reboot
+
+                    - name: Kernel | confirmar reinicio ejecutado
+                      ansible.builtin.set_fact:
+                        patch_reboot_status: EJECUTADO
+
+                    - name: Kernel | validar estado posterior
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_post.yml
+
+                    - name: Kernel | validar aplicaciones Vikoweb
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_apps.yml
+                      when: inventory_hostname == 'huawei_viko_new_vikowebnew'
+
+                    - name: Kernel | consolidar arranque validado
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_grub_final.yml
+
+                    - name: Kernel | registrar resultado tecnico
+                      ansible.builtin.set_fact:
+                        patch_final_status: KERNEL_ACTUALIZADO_VALIDACION_APP_PENDIENTE
+                        patch_updates_status: KERNEL_OBJETIVO_INSTALADO
+                        patch_operational_status: VALIDACION_TECNICA_SATISFACTORIA
+                        patch_reboot_status: EJECUTADO
+
+                  rescue:
+                    - name: Kernel | registrar incidente de arranque
+                      ansible.builtin.set_fact:
+                        patch_kernel_recovery_required: true
+
+                    - name: Kernel | detener ante fallo
+                      ansible.builtin.fail:
+                        msg: >-
+                          Actualizacion de kernel no satisfactoria.
+                          Revisar consola, GRUB y Trend.
+                          No ejecutar reinicios adicionales automaticamente.
 
         - name: Ejecutar parcheo general sin kernel
           when: not (patch_allow_kernel | bool)
@@ -634,7 +676,7 @@
               paquetes_pendientes: >-
                 {{ remaining_rhel.stdout | default(remaining_suse.stdout | default(remaining_debian.stdout | default('NO_APLICA'))) }}
               parches_suse_pendientes: "{{ remaining_suse_patches.stdout | default('NO_APLICA') }}"
-              reinicio: "{{ patch_reboot_status if patch_allow_kernel | bool else (patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO'))) }}"
+              reinicio: "{{ patch_reboot_status | default('NO_EVALUADO') if patch_allow_kernel | bool else (patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO'))) }}"
               nota: "Validar aplicaciones y repetir assessment; cero reportado depende del repositorio/WSUS configurado."
 
         - name: Publicar resumen como artifact del Job

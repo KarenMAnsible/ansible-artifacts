@@ -7,10 +7,10 @@
       - ansible_architecture == 'x86_64'
       - patch_allow_kernel | bool
       - patch_reboot | bool
-      - patch_kernel_vendor_confirmed | default(false) | bool
+      - (patch_kernel_dry_run | bool) or (patch_kernel_vendor_confirmed | default(false) | bool)
       - patch_target_kernel | default('') is match('^6[.]8[.]0-[0-9]+-generic$')
       - patch_target_kernel != ansible_kernel
-      - patch_kernel_support_case | default('') | trim | length > 0
+      - (patch_kernel_dry_run | bool) or (patch_kernel_support_case | default('') | trim | length > 0)
     fail_msg: "Plataforma no admitida o requisitos tecnicos incompletos."
 
 - name: Kernel | validar compatibilidad Trend
@@ -28,7 +28,7 @@
       kernel_actual: "{{ ansible_kernel }}"
       kernel_objetivo: "{{ patch_target_kernel }}"
       agente_trend: "{{ patch_trend_version.stdout }}"
-      caso_fabricante: "{{ patch_kernel_support_case }}"
+      caso_fabricante: "{{ patch_kernel_support_case | default('NO_REQUERIDO_SIMULACION') }}"
       catalogo_validado: true
 
 - name: Kernel | comprobar espacio disponible

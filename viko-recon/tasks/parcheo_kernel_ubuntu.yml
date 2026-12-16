@@ -1,12 +1,13 @@
 ---
-- name: Kernel Ubuntu | preparar paquetes autorizados
+- name: Kernel Ubuntu | preparar ABI
   ansible.builtin.set_fact:
     patch_kernel_abi: "{{ patch_target_kernel | regex_replace('-generic$', '') }}"
 
-- name: Kernel Ubuntu | definir paquetes exactos
+- name: Kernel Ubuntu | consultar versiones reales
+  ansible.builtin.include_tasks: parcheo_kernel_versiones.yml
+
+- name: Kernel Ubuntu | definir paquetes autorizados
   ansible.builtin.set_fact:
-    patch_kernel_package_version: >-
-      {{ patch_kernel_abi }}.{{ patch_kernel_abi.split('-')[-1] }}
     patch_kernel_requested_packages:
       - "linux-image-{{ patch_target_kernel }}"
       - "linux-modules-{{ patch_target_kernel }}"
@@ -16,15 +17,15 @@
     patch_kernel_allowed_dependencies:
       - linux-libc-dev
       - linux-tools-common
+    patch_kernel_package_version: "{{ patch_kernel_package_versions['linux-image-' ~ patch_target_kernel] }}"
+    patch_kernel_install_args: []
 
 - name: Kernel Ubuntu | construir transaccion exacta
   ansible.builtin.set_fact:
     patch_kernel_install_args: >-
-      {{
-        (patch_kernel_requested_packages + patch_kernel_allowed_dependencies)
-        | map('regex_replace', '$', '=' ~ patch_kernel_package_version)
-        | list
-      }}
+      {{ patch_kernel_install_args
+         + [item.key ~ '=' ~ item.value] }}
+  loop: "{{ patch_kernel_package_versions | dict2items }}"
 
 - name: Kernel Ubuntu | comprobar integridad dpkg
   ansible.builtin.command: dpkg --audit
@@ -96,7 +97,7 @@
       - patch_kernel_simulated_versions | length > 0
       - >-
         patch_kernel_simulated_versions
-        | difference([patch_kernel_package_version])
+        | difference(patch_kernel_package_versions.values() | list)
         | length == 0
     fail_msg: "La simulacion contiene versiones fuera del alcance."
 
