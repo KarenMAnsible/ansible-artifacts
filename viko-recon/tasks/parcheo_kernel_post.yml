@@ -10,6 +10,21 @@
       - patch_kernel_active.stdout | trim == patch_target_kernel
     fail_msg: "El kernel activo no coincide con el autorizado."
 
+- name: Kernel POST | consultar entorno GRUB
+  ansible.builtin.command: grub-editenv list
+  become: true
+  register: patch_kernel_post_grub_env
+  changed_when: false
+
+- name: Kernel POST | verificar consumo de arranque unico
+  ansible.builtin.assert:
+    that:
+      - >-
+        patch_kernel_post_grub_env.stdout_lines
+        | select('match', '^next_entry=.+')
+        | list | length == 0
+    fail_msg: "La seleccion temporal de GRUB no fue consumida."
+
 - name: Kernel POST | esperar proteccion efectiva Trend
   ansible.builtin.command:
     argv:
@@ -110,6 +125,7 @@
       drivers_verificados: "{{ patch_kernel_post_checked }}"
       drivers_enganchados: "{{ patch_kernel_post_hooked }}"
       modulos_esperados_cargados: true
+      arranque_unico_consumido: true
       nuevos_servicios_fallidos: "{{ patch_kernel_new_failed_services }}"
 
 - name: Kernel POST | mostrar evidencia

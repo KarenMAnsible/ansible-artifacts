@@ -100,12 +100,105 @@
         | length == 0
     fail_msg: "La simulacion contiene versiones fuera del alcance."
 
+- name: Kernel Ubuntu | validar transaccion individual
+  ansible.builtin.shell: |
+    python3 - <<'PYCODE'
+    import os
+    import re
+    import json
+    import subprocess
+
+    expected = dict(
+        item.split("=", 1)
+        for item in json.loads(os.environ["VIKO_PACKAGES"])
+    )
+
+    planned = {}
+
+    for line in os.environ["VIKO_SIMULATION"].splitlines():
+        if line.startswith(("Remv ", "Purg ")):
+            raise SystemExit("Eliminacion no permitida")
+
+        if not line.startswith("Inst "):
+            continue
+
+        match = re.match(
+            r"^Inst (\S+) (?:\[([^\]]+)\] )?\((\S+)",
+            line
+        )
+
+        if not match:
+            raise SystemExit("Transaccion no interpretable")
+
+        package, previous, version = match.groups()
+
+        if package not in expected:
+            raise SystemExit("Paquete fuera del alcance")
+
+        if version != expected[package]:
+            raise SystemExit("Version fuera del alcance")
+
+        if package in planned:
+            raise SystemExit("Paquete duplicado")
+
+        if previous:
+            result = subprocess.run([
+                "dpkg", "--compare-versions",
+                version, "ge", previous
+            ])
+
+            if result.returncode != 0:
+                raise SystemExit("Downgrade no permitido")
+
+        planned[package] = version
+
+    holds = subprocess.check_output(
+        ["apt-mark", "showhold"],
+        text=True
+    ).splitlines()
+
+    if set(holds) & set(planned):
+        raise SystemExit("Paquete retenido en transaccion")
+
+    for package, version in expected.items():
+        if package in planned:
+            continue
+
+        result = subprocess.run(
+            ["dpkg-query", "-W",
+             "-f=${db:Status-Abbrev} ${Version}",
+             package],
+            capture_output=True,
+            text=True
+        )
+
+        if (
+            result.returncode != 0
+            or result.stdout.split() != ["ii", version]
+        ):
+            raise SystemExit(
+                "Paquete requerido ausente: " + package
+            )
+
+    print(json.dumps(planned, sort_keys=True))
+    PYCODE
+  environment:
+    VIKO_PACKAGES: "{{ patch_kernel_install_args | to_json }}"
+    VIKO_SIMULATION: "{{ patch_kernel_simulation.stdout }}"
+  become: true
+  register: patch_kernel_transaction_verified
+  changed_when: false
+
 - name: Kernel Ubuntu | registrar modo de ejecucion
   ansible.builtin.debug:
     msg:
       solo_simulacion: "{{ patch_kernel_dry_run | default(true) | bool }}"
       kernel_objetivo: "{{ patch_target_kernel }}"
       version_autorizada: "{{ patch_kernel_package_version }}"
+
+- name: Kernel Ubuntu | proteger arranque anterior
+  ansible.builtin.include_tasks: parcheo_kernel_grub_pre.yml
+  when: not (patch_kernel_dry_run | bool)
 
 - name: Kernel Ubuntu | instalar exclusivamente paquetes autorizados
   ansible.builtin.command:

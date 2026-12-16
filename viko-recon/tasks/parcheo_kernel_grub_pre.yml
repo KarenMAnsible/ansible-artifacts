@@ -1,0 +1,157 @@
+---
+- name: Kernel GRUB PRE | comprobar modo de ejecucion
+  ansible.builtin.assert:
+    that:
+      - not (patch_kernel_dry_run | bool)
+      - patch_allow_kernel | bool
+      - patch_reboot | bool
+
+- name: Kernel GRUB PRE | consultar entorno
+  ansible.builtin.command: grub-editenv list
+  become: true
+  register: patch_kernel_grub_pre_env
+  changed_when: false
+
+- name: Kernel GRUB PRE | impedir arranque pendiente
+  ansible.builtin.assert:
+    that:
+      - >-
+        patch_kernel_grub_pre_env.stdout_lines
+        | select('match', '^next_entry=.+')
+        | list | length == 0
+
+- name: Kernel GRUB PRE | localizar kernel anterior
+  ansible.builtin.shell: |
+    python3 - <<'PYCODE'
+    import os
+    import re
+    from pathlib import Path
+
+    kernel = os.environ["VIKO_CURRENT_KERNEL"]
+    config = Path("/boot/grub/grub.cfg").read_text()
+    submenu = None
+    matches = []
+
+    for line in config.splitlines():
+        if re.match(r"^\s*submenu\s+", line):
+            ids = re.findall(r"'([^']+)'", line)
+            submenu = ids[-1] if len(ids) >= 2 else None
+
+        if re.match(r"^\s*menuentry\s+", line):
+            ids = re.findall(r"'([^']+)'", line)
+
+            if len(ids) < 2:
+                continue
+
+            entry = ids[-1]
+
+            if entry.startswith(
+                "gnulinux-" + kernel + "-advanced-"
+            ):
+                if not submenu:
+                    raise SystemExit("Submenu no identificado")
+
+                matches.append(submenu + ">" + entry)
+
+    if len(matches) != 1:
+        raise SystemExit("Kernel anterior ausente o ambiguo")
+
+    print(matches[0])
+    PYCODE
+  environment:
+    VIKO_CURRENT_KERNEL: "{{ ansible_kernel }}"
+  become: true
+  register: patch_kernel_previous_entry
+  changed_when: false
+
+- name: Kernel GRUB PRE | consultar configuracion original
+  ansible.builtin.slurp:
+    src: /etc/default/grub
+  become: true
+  register: patch_kernel_grub_original
+  no_log: true
+
+- name: Kernel GRUB PRE | registrar evidencia de recuperacion
+  ansible.builtin.set_fact:
+    patch_kernel_recovery_evidence:
+      kernel_anterior: "{{ ansible_kernel }}"
+      entrada_anterior: "{{ patch_kernel_previous_entry.stdout | trim }}"
+      kernel_objetivo: "{{ patch_target_kernel }}"
+      arranque_pendiente: false
+      configuracion_original_leida: true
+      proteccion_aplicada: false
+
+- name: Kernel GRUB PRE | comprobar configuracion de proteccion
+  ansible.builtin.stat:
+    path: /etc/default/grub.d/99-viko-kernel-controlado.cfg
+  become: true
+  register: patch_kernel_grub_guard
+
+- name: Kernel GRUB PRE | impedir sobrescribir proteccion existente
+  ansible.builtin.assert:
+    that:
+      - not patch_kernel_grub_guard.stat.exists
+    fail_msg: "Existe una proteccion anterior. Revisar antes de continuar."
+
+- name: Kernel GRUB PRE | comprobar directorio de configuracion
+  ansible.builtin.stat:
+    path: /etc/default/grub.d
+  become: true
+  register: patch_kernel_grub_directory
+
+- name: Kernel GRUB PRE | exigir directorio disponible
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_grub_directory.stat.isdir | default(false)
+
+- name: Kernel GRUB PRE | registrar inicio de proteccion
+  ansible.builtin.set_fact:
+    patch_kernel_recovery_required: true
+
+- name: Kernel GRUB PRE | fijar kernel anterior
+  ansible.builtin.copy:
+    dest: /etc/default/grub.d/99-viko-kernel-controlado.cfg
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      GRUB_DEFAULT='{{ patch_kernel_previous_entry.stdout | trim }}'
+      GRUB_SAVEDEFAULT=false
+  become: true
+
+- name: Kernel GRUB PRE | regenerar configuracion
+  ansible.builtin.command: update-grub
+  become: true
+  register: patch_kernel_grub_regenerated
+
+- name: Kernel GRUB PRE | validar sintaxis generada
+  ansible.builtin.command:
+    argv:
+      - grub-script-check
+      - /boot/grub/grub.cfg
+  become: true
+  changed_when: false
+
+- name: Kernel GRUB PRE | verificar arranque predeterminado
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -F
+      - 'set default="{{ patch_kernel_previous_entry.stdout | trim }}"'
+      - /boot/grub/grub.cfg
+  become: true
+  register: patch_kernel_grub_guard_verified
+  changed_when: false
+
+- name: Kernel GRUB PRE | confirmar proteccion efectiva
+  ansible.builtin.set_fact:
+    patch_kernel_recovery_evidence: >-
+      {{
+        patch_kernel_recovery_evidence
+        | combine({
+            'proteccion_aplicada': true,
+            'arranque_predeterminado_verificado': true,
+            'archivo_proteccion':
+              '/etc/default/grub.d/99-viko-kernel-controlado.cfg'
+          })
+      }}

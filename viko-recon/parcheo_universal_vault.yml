@@ -208,6 +208,19 @@
             - name: Kernel | validar autorizacion
               ansible.builtin.include_tasks: tasks/parcheo_kernel_autorizacion.yml
 
+            - name: Kernel | registrar evidencia inicial Trend
+              ansible.builtin.set_fact:
+                patch_trend_evidence:
+                  agente: "{{ patch_trend_detected }}"
+                  version: "{{ patch_trend_version.stdout }}"
+                  kernel_actual: "{{ ansible_kernel }}"
+                  kernel_objetivo: "{{ patch_target_kernel }}"
+                  catalogo_validado: true
+                  estado_agente: "{{ patch_kernel_pre_agent_state }}"
+                  drivers_verificados: "{{ patch_kernel_pre_checked }}"
+                  drivers_enganchados: "{{ patch_kernel_pre_hooked }}"
+                  ksp: PENDIENTE_VALIDACION_EFECTIVA
+
             - name: Kernel | preparar repositorios y simular
               block:
                 - name: Kernel | preparar repositorios APT
@@ -259,6 +272,13 @@
                 - name: Kernel | validar estado posterior
                   ansible.builtin.include_tasks: tasks/parcheo_kernel_post.yml
 
+                - name: Kernel | validar aplicaciones Vikoweb
+                  ansible.builtin.include_tasks: tasks/parcheo_kernel_apps.yml
+                  when: inventory_hostname == 'huawei_viko_new_vikowebnew'
+
+                - name: Kernel | consolidar arranque validado
+                  ansible.builtin.include_tasks: tasks/parcheo_kernel_grub_final.yml
+
                 - name: Kernel | registrar resultado tecnico
                   ansible.builtin.set_fact:
                     patch_final_status: KERNEL_ACTUALIZADO_VALIDACION_APP_PENDIENTE
@@ -275,7 +295,7 @@
                   ansible.builtin.fail:
                     msg: >-
                       Actualizacion de kernel no satisfactoria.
-                      Revisar consola, GRUB, Trend y snapshot.
+                      Revisar consola, GRUB y Trend.
                       No ejecutar reinicios adicionales automaticamente.
 
         - name: Ejecutar parcheo general sin kernel
@@ -518,7 +538,7 @@
               Alcance: {{ 'Kernel controlado' if patch_allow_kernel | bool else 'Actualizaciones generales de repositorios' }}
               Solo simulacion kernel: {{ patch_kernel_dry_run | bool if patch_allow_kernel | bool else 'NO_APLICA' }}
               Kernel objetivo: {{ patch_target_kernel | default('NO_APLICA') }}
-              Autorizacion kernel:
+              Validacion tecnica kernel:
               {{ patch_kernel_authorization | default({}) | to_nice_json }}
               Paquetes simulados:
               {{ patch_kernel_simulated_packages | default([]) | to_nice_json }}
@@ -529,10 +549,14 @@
               {{ patch_kernel_boot_evidence | default({}) | to_nice_json }}
               Validacion posterior kernel:
               {{ patch_kernel_post_evidence | default({}) | to_nice_json }}
+              Evidencia de aplicaciones:
+              {{ patch_kernel_app_evidence | default({}) | to_nice_json }}
+              Evidencia de recuperacion:
+              {{ patch_kernel_recovery_evidence | default({}) | to_nice_json }}
               Recuperacion requiere revision: {{ patch_kernel_recovery_required | default(false) }}
-              Validacion funcional de aplicaciones: PENDIENTE
+              Validacion funcional de aplicaciones: {{ 'NO_APLICA_SIMULACION' if patch_allow_kernel | bool and patch_kernel_dry_run | bool else 'PENDIENTE' }}
 
-              Kernel autorizado: {{ patch_allow_kernel | bool }}
+              Flujo kernel solicitado: {{ patch_allow_kernel | bool }}
               Kernel inicial: {{ ansible_kernel | default('N/A') }}
               Reinicio Linux requerido: {{ patch_reboot_status | default('NO_APLICA') }}
               Reinicio Linux ejecutado: {{ patch_linux_reboot.rebooted | default(false) }}
@@ -581,7 +605,7 @@
               paquetes_pendientes: >-
                 {{ remaining_rhel.stdout | default(remaining_suse.stdout | default(remaining_debian.stdout | default('NO_APLICA'))) }}
               parches_suse_pendientes: "{{ remaining_suse_patches.stdout | default('NO_APLICA') }}"
-              reinicio: "{{ patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO')) }}"
+              reinicio: "{{ patch_reboot_status if patch_allow_kernel | bool else (patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO'))) }}"
               nota: "Validar aplicaciones y repetir assessment; cero reportado depende del repositorio/WSUS configurado."
 
         - name: Publicar resumen como artifact del Job

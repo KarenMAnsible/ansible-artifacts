@@ -77,6 +77,22 @@
       - "'next_entry' in patch_kernel_grub_default.stdout"
       - patch_kernel_grub_entry.stdout | trim | length > 0
 
+- name: Kernel GRUB | verificar proteccion despues de instalar
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -F
+      - 'set default="{{ patch_kernel_previous_entry.stdout | trim }}"'
+      - /boot/grub/grub.cfg
+  become: true
+  changed_when: false
+
+- name: Kernel GRUB | exigir proteccion anterior
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_recovery_evidence.proteccion_aplicada | bool
+      - patch_kernel_recovery_evidence.arranque_predeterminado_verificado | bool
+
 - name: Kernel GRUB | seleccionar kernel para siguiente arranque
   ansible.builtin.command:
     argv:

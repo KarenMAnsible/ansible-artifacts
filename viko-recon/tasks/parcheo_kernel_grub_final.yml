@@ -1,0 +1,111 @@
+---
+- name: Kernel GRUB FINAL | exigir validaciones previas
+  ansible.builtin.assert:
+    that:
+      - not (patch_kernel_dry_run | bool)
+      - patch_kernel_active.stdout | trim == patch_target_kernel
+      - patch_kernel_post_agent_state == 'green'
+      - patch_kernel_post_checked | int > 0
+      - patch_kernel_post_checked | int == patch_kernel_post_hooked | int
+      - patch_kernel_post_modules.rc == 0
+      - patch_kernel_new_failed_services | length == 0
+      - patch_kernel_recovery_evidence.proteccion_aplicada | bool
+      - patch_kernel_post_evidence.arranque_unico_consumido | bool
+      - >-
+        inventory_hostname == 'huawei_viko_new_vikowebnew'
+      - >-
+        patch_kernel_app_evidence.estado | default('')
+        == 'COMPROBACIONES_BASICAS_SATISFACTORIAS'
+
+- name: Kernel GRUB FINAL | consolidar arranque
+  block:
+    - name: Kernel GRUB FINAL | fijar kernel validado
+      ansible.builtin.copy:
+        dest: /etc/default/grub.d/99-viko-kernel-controlado.cfg
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          GRUB_DEFAULT='{{ patch_kernel_grub_entry.stdout | trim }}'
+          GRUB_SAVEDEFAULT=false
+      become: true
+
+    - name: Kernel GRUB FINAL | regenerar configuracion
+      ansible.builtin.command: update-grub
+      become: true
+
+    - name: Kernel GRUB FINAL | validar sintaxis
+      ansible.builtin.command:
+        argv:
+          - grub-script-check
+          - /boot/grub/grub.cfg
+      become: true
+      changed_when: false
+
+    - name: Kernel GRUB FINAL | verificar nuevo predeterminado
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -F
+          - 'set default="{{ patch_kernel_grub_entry.stdout | trim }}"'
+          - /boot/grub/grub.cfg
+      become: true
+      changed_when: false
+
+    - name: Kernel GRUB FINAL | registrar resultado
+      ansible.builtin.set_fact:
+        patch_kernel_recovery_required: false
+        patch_kernel_boot_evidence: >-
+          {{
+            patch_kernel_boot_evidence
+            | combine({
+                'kernel_predeterminado': patch_target_kernel,
+                'consolidacion_verificada': true,
+                'kernel_anterior_conservado': ansible_kernel
+              })
+          }}
+
+  rescue:
+    - name: Kernel GRUB FINAL | restablecer proteccion anterior
+      ansible.builtin.copy:
+        dest: /etc/default/grub.d/99-viko-kernel-controlado.cfg
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          GRUB_DEFAULT='{{ patch_kernel_previous_entry.stdout | trim }}'
+          GRUB_SAVEDEFAULT=false
+      become: true
+
+    - name: Kernel GRUB FINAL | regenerar arranque anterior
+      ansible.builtin.command: update-grub
+      become: true
+
+    - name: Kernel GRUB FINAL | validar recuperacion
+      ansible.builtin.command:
+        argv:
+          - grub-script-check
+          - /boot/grub/grub.cfg
+      become: true
+      changed_when: false
+
+    - name: Kernel GRUB FINAL | verificar predeterminado anterior
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -F
+          - 'set default="{{ patch_kernel_previous_entry.stdout | trim }}"'
+          - /boot/grub/grub.cfg
+      become: true
+      changed_when: false
+
+    - name: Kernel GRUB FINAL | registrar incidente
+      ansible.builtin.set_fact:
+        patch_kernel_recovery_required: true
+
+    - name: Kernel GRUB FINAL | detener ejecucion
+      ansible.builtin.fail:
+        msg: >-
+          Consolidacion no satisfactoria.
+          Se restablecio el arranque anterior.
+          No reiniciar automaticamente.

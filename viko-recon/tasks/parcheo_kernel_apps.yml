@@ -1,0 +1,44 @@
+---
+- name: Kernel APP | validar Apache
+  ansible.builtin.command: apache2ctl configtest
+  become: true
+  register: patch_kernel_apache
+  changed_when: false
+
+- name: Kernel APP | validar MySQL
+  ansible.builtin.command: mysqladmin ping
+  become: true
+  register: patch_kernel_mysql
+  changed_when: false
+
+- name: Kernel APP | verificar servicios
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - "{{ item }}"
+  loop:
+    - apache2
+    - mysql
+    - ds_agent
+  register: patch_kernel_app_services
+  changed_when: false
+
+- name: Kernel APP | validar sitio web mediante GET
+  ansible.builtin.uri:
+    url: https://viko.mx
+    method: GET
+    status_code: 200
+    validate_certs: true
+    return_content: false
+    timeout: 30
+  register: patch_kernel_web
+
+- name: Kernel APP | registrar evidencia
+  ansible.builtin.set_fact:
+    patch_kernel_app_evidence:
+      apache: "{{ patch_kernel_apache.rc == 0 }}"
+      mysql: "{{ patch_kernel_mysql.rc == 0 }}"
+      servicios: ACTIVOS
+      http: "{{ patch_kernel_web.status }}"
+      estado: COMPROBACIONES_BASICAS_SATISFACTORIAS
