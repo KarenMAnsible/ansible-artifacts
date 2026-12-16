@@ -10,6 +10,29 @@
   changed_when: false
   failed_when: false
 
+- name: Linux POST | esperar inicializacion de Trend Micro
+  ansible.builtin.command: systemctl is-active ds_agent
+  register: patch_post_trend_wait
+  changed_when: false
+  until: patch_post_trend_wait.rc == 0
+  retries: 12
+  delay: 15
+  ignore_errors: true
+  when: patch_trend_detected | default(false) | bool
+
+- name: Linux POST | esperar modulos de Trend
+  ansible.builtin.shell: |
+    for module in dsa_filter dsa_filter_hook tmhook; do
+      grep -q "^${module} " /proc/modules || exit 1
+    done
+  register: patch_post_driver_wait
+  changed_when: false
+  until: patch_post_driver_wait.rc == 0
+  retries: 12
+  delay: 15
+  ignore_errors: true
+  when: patch_trend_detected | default(false) | bool
+
 - name: Linux POST | consultar Trend Micro
   ansible.builtin.command: systemctl is-active ds_agent
   register: patch_post_trend
@@ -24,16 +47,43 @@
   failed_when: false
   when: patch_trend_detected | default(false) | bool
 
+- name: Linux POST | consultar estado del agente
+  ansible.builtin.command:
+    argv:
+      - /opt/ds_agent/dsa_query
+      - -c
+      - GetAgentStatus
+  become: true
+  register: patch_post_agent_query
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: patch_trend_detected | default(false) | bool
+
+- name: Linux POST | extraer estado seguro del agente
+  ansible.builtin.set_fact:
+    patch_post_agent_state: >-
+      {{
+        patch_post_agent_query.stdout_lines
+        | default([])
+        | select('match', '^AgentStatus.agentState:')
+        | map('regex_replace', '^AgentStatus.agentState: *', '')
+        | first
+        | default('NO_DETERMINADO')
+      }}
+  when: patch_trend_detected | default(false) | bool
+
 - name: Linux POST | identificar nuevos servicios fallidos
   ansible.builtin.set_fact:
     patch_new_failed_services: >-
       {{
-        patch_post_services.stdout_lines
-        | map('regex_replace', '^([^ ]+).*$', '\\1')
+        (
+          patch_post_services.stdout
+          | regex_findall('(?m)^ *([^ ]+[.]service) +')
+        )
         | difference(
-            patch_pre_services.stdout_lines
-            | map('regex_replace', '^([^ ]+).*$', '\\1')
-            | list
+            patch_pre_services.stdout
+            | regex_findall('(?m)^ *([^ ]+[.]service) +')
           )
       }}
 
@@ -49,6 +99,15 @@
       consulta_servicios_pre_rc: "{{ patch_pre_services.rc }}"
       consulta_servicios_post_rc: "{{ patch_post_services.rc }}"
       trend_detectado: "{{ patch_trend_detected | default(false) }}"
+      trend_estado_agente: "{{ patch_post_agent_state | default('NO_APLICA') }}"
+      trend_modulos_esperados: >-
+        {{
+          'NO_APLICA'
+          if not (patch_trend_detected | default(false) | bool)
+          else 'CARGADOS'
+          if patch_post_driver_wait.rc | default(1) == 0
+          else 'REQUIERE_REVISION'
+        }}
       trend_servicio: "{{ patch_post_trend.stdout | default('NO_APLICA') }}"
       modulos_cargados: "{{ patch_post_modules.stdout_lines | default([]) }}"
       proteccion_trend: >-
@@ -79,7 +138,14 @@
         )
         else 'NO_DETERMINADO'
         if (
-          patch_pre_services.rc != 0
+          (
+            patch_trend_detected | default(false) | bool
+            and (
+              patch_post_agent_state | default('NO_DETERMINADO') != 'green'
+              or patch_post_driver_wait.rc | default(1) != 0
+            )
+          )
+          or patch_pre_services.rc != 0
           or patch_post_services.rc != 0
           or (
             patch_trend_detected | default(false) | bool

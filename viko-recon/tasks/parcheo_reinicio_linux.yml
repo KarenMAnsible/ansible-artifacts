@@ -9,11 +9,32 @@
   register: patch_debian_reboot
   when: ansible_os_family == 'Debian'
 
+- name: Ubuntu/Debian | comprobar mecanismo de reinicio
+  ansible.builtin.command:
+    argv:
+      - dpkg-query
+      - -W
+      - '-f=${Status}'
+      - update-notifier-common
+  register: patch_debian_reboot_provider
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == 'Debian'
+
 - name: Ubuntu/Debian | registrar estado
   ansible.builtin.set_fact:
     patch_reboot_status: >-
-      {{ 'REQUERIDO' if patch_debian_reboot.stat.exists
-         else 'NO_DETERMINADO' }}
+      {{
+        'REQUERIDO'
+        if patch_debian_reboot.stat.exists
+        else 'NO_REQUERIDO'
+        if patch_linux_reboot.rebooted | default(false) | bool
+        or (
+          patch_debian_reboot_provider.rc == 0
+          and patch_debian_reboot_provider.stdout == 'install ok installed'
+        )
+        else 'NO_DETERMINADO'
+      }}
   when: ansible_os_family == 'Debian'
 
 - name: RHEL | consultar necesidad de reinicio
