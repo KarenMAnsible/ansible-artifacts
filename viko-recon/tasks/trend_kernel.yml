@@ -1,0 +1,107 @@
+---
+- name: Trend | detectar agente y version instalada
+  ansible.builtin.shell: |
+    if command -v dpkg-query >/dev/null 2>&1; then
+      for pkg in ds-agent ds_agent; do
+        dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' "$pkg" 2>/dev/null |
+        awk '$1 == "ii" {print $2}'
+      done
+    elif command -v rpm >/dev/null 2>&1; then
+      if rpm -q ds_agent >/dev/null 2>&1; then
+        rpm -q --qf '%{VERSION}-%{RELEASE}\n' ds_agent
+      fi
+    fi
+  register: patch_trend_version
+  changed_when: false
+
+- name: Trend | consultar servicio
+  ansible.builtin.command: systemctl is-active ds_agent
+  register: patch_trend_service
+  changed_when: false
+  failed_when: false
+
+- name: Trend | comprobar directorio del agente
+  ansible.builtin.stat:
+    path: /opt/ds_agent
+  register: patch_trend_path
+
+- name: Trend | identificar presencia y plataforma
+  ansible.builtin.set_fact:
+    patch_trend_detected: >-
+      {{ patch_trend_version.stdout | trim | length > 0
+         or patch_trend_service.rc == 0
+         or patch_trend_path.stat.exists }}
+    patch_trend_platform: >-
+      {{
+        'ubuntu' ~ ansible_distribution_major_version
+        if ansible_distribution == 'Ubuntu'
+        else 'debian' ~ ansible_distribution_major_version
+        if ansible_distribution == 'Debian'
+        else 'rhel' ~ ansible_distribution_major_version
+        if ansible_distribution == 'RedHat'
+        else 'oracle' ~ ansible_distribution_major_version
+        if ansible_distribution == 'OracleLinux'
+        else 'suse' ~ ansible_distribution_major_version
+        if ansible_distribution in ['SLES', 'SLED']
+        else 'NO_DETERMINADA'
+      }}
+    patch_trend_arch: >-
+      {{ '64' if ansible_architecture == 'x86_64'
+         else 'aarch64' if ansible_architecture == 'aarch64'
+         else 'NO_DETERMINADA' }}
+    patch_trend_agent_family: >-
+      {{ patch_trend_version.stdout |
+         regex_search('^[0-9]+[.][0-9]+') |
+         default('', true) }}
+
+- name: Trend | descargar matriz oficial
+  ansible.builtin.uri:
+    url: https://files.trendmicro.com/products/deepsecurity/en/kernel_support_list.json
+    method: GET
+    return_content: true
+    validate_certs: true
+    timeout: 60
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_connection: local
+  no_log: true
+  register: patch_trend_catalog
+  failed_when: false
+  changed_when: false
+  when: patch_trend_detected | bool
+
+- name: Trend | inicializar kernels soportados
+  ansible.builtin.set_fact:
+    patch_trend_supported_kernels: []
+
+- name: Trend | extraer kernels de plataforma
+  ansible.builtin.set_fact:
+    patch_trend_supported_kernels: >-
+      {{
+        patch_trend_catalog.json
+        .get(patch_trend_agent_family, {})
+        .get(patch_trend_platform, {})
+        .get(patch_trend_arch, [])
+      }}
+  when:
+    - patch_trend_detected | bool
+    - patch_trend_catalog.status | default(0) == 200
+    - patch_trend_catalog.json is defined
+    - patch_trend_catalog.json is mapping
+    - patch_trend_agent_family | length > 0
+    - patch_trend_platform != 'NO_DETERMINADA'
+    - patch_trend_arch != 'NO_DETERMINADA'
+
+- name: Trend | mostrar resultado
+  ansible.builtin.debug:
+    msg:
+      agente_detectado: "{{ patch_trend_detected }}"
+      version: "{{ patch_trend_version.stdout | default('N/D', true) }}"
+      servicio: "{{ patch_trend_service.stdout }}"
+      plataforma: "{{ patch_trend_platform }}"
+      arquitectura: "{{ patch_trend_arch }}"
+      kernel_actual: "{{ ansible_kernel }}"
+      kernel_actual_listado: "{{ ansible_kernel in patch_trend_supported_kernels }}"
+      kernels_en_catalogo: "{{ patch_trend_supported_kernels | length }}"
+      ksp: PENDIENTE_VALIDACION

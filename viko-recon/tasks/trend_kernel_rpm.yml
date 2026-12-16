@@ -1,0 +1,62 @@
+- name: RHEL | consultar kernels disponibles
+  ansible.builtin.command:
+    argv: "{{\n              ['dnf', '-q', '--setopt=*.skip_if_unavailable=False']\n\
+      \              + (patch_rhel_disabled_repos | default([])\n                \
+      \ | map('regex_replace', '^', '--disablerepo=') | list)\n              + ['repoquery',\
+      \ '--upgrades', '--qf',\n                 '%{name}|%{version}-%{release}.%{arch}',\
+      \ 'kernel*']\n            }}"
+  become: true
+  register: patch_rhel_kernel_query
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == 'RedHat'
+  no_log: true
+- name: SUSE | consultar actualizaciones disponibles
+  ansible.builtin.command:
+    argv:
+    - zypper
+    - --non-interactive
+    - --no-refresh
+    - --xmlout
+    - list-updates
+  become: true
+  register: patch_suse_kernel_query
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == 'Suse'
+- name: RHEL | extraer candidatos de kernel
+  ansible.builtin.set_fact:
+    patch_kernel_candidates: "{{\n  patch_rhel_kernel_query.stdout_lines\n  | default([])\n\
+      \  | select('match', '^kernel(-core)?[|]')\n  | map('regex_replace', '^[^|]+[|]',\
+      \ '')\n  | list | unique\n}}"
+  when: ansible_os_family == 'RedHat'
+- name: SUSE | normalizar candidatos
+  ansible.builtin.set_fact:
+    patch_kernel_candidates: "\n          {{\n            patch_suse_kernel_query.stdout\n\
+      \            | default('')\n            | regex_findall('<update\\b[^>]*>')\n\
+      \            | select('search', 'name=\"kernel-(default|default-base|azure|azure-base)\"')\n       \
+      \     | list | unique\n          }}\n        "
+  when: ansible_os_family == 'Suse'
+- name: RPM | registrar evidencia Trend
+  ansible.builtin.set_fact:
+    patch_trend_evidence:
+      agente: '{{ patch_trend_detected }}'
+      version: '{{ patch_trend_version.stdout }}'
+      plataforma: '{{ patch_trend_platform }}'
+      arquitectura: '{{ patch_trend_arch }}'
+      kernel_actual: '{{ ansible_kernel }}'
+      kernel_actual_listado: '{{ ansible_kernel in patch_trend_supported_kernels }}'
+      candidatos: '{{ patch_kernel_candidates | default([]) }}'
+      candidatos_no_listados: "{{\n          patch_kernel_candidates | difference(patch_trend_supported_kernels)\n\
+        \          if ansible_os_family == 'RedHat'\n          else []\n        }}"
+      consulta_rc: "{{\n  patch_rhel_kernel_query.rc | default('N/D')\n  if ansible_os_family\
+        \ == 'RedHat'\n  else patch_suse_kernel_query.rc | default('N/D')\n}}"
+      catalogo_http: '{{ patch_trend_catalog.status | default(''N/D'') }}'
+      ksp: PENDIENTE_VALIDACION
+      autorizacion_automatica: false
+      estado_candidatos: "{{\n          'PENDIENTE_NORMALIZACION_VERSION'\n      \
+        \    if ansible_os_family == 'Suse'\n          else 'CONSULTA_PRELIMINAR'\n\
+        \        }}"
+- name: RPM | mostrar evidencia Trend
+  ansible.builtin.debug:
+    var: patch_trend_evidence

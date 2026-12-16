@@ -1,21 +1,185 @@
 ---
-# Copiar como viko-recon/tasks/parcheo_suse.yml en ansible-artifacts.
-# include_tasks carga este archivo solo al ejecutar contra SUSE.
-- name: SUSE | aplicar todos los parches publicados por los repositorios
-  community.general.zypper:
-    name: '*'
-    state: latest
-    type: patch
-    update_cache: true
-    allow_vendor_change: false
+- name: SUSE | ejecutar parcheo protegido
   become: true
-  register: patch_suse_advisories
+  environment:
+    LC_ALL: C
+  block:
 
-- name: SUSE | actualizar paquetes instalados restantes
-  community.general.zypper:
-    name: '*'
-    state: latest
-    update_cache: true
-    allow_vendor_change: false
-  become: true
-  register: patch_suse_packages
+    - name: SUSE | comprobar autorizacion de kernel
+      ansible.builtin.assert:
+        that:
+          - not (patch_allow_kernel | bool)
+        fail_msg: >-
+          Actualizacion de kernel SUSE pendiente
+          de validacion efectiva de KSP.
+
+    - name: SUSE | consultar bloqueos existentes
+      ansible.builtin.command: zypper locks
+      register: patch_suse_locks
+      changed_when: false
+
+    - name: SUSE | proteger bloqueos preexistentes
+      ansible.builtin.assert:
+        that:
+          - "'There are no package locks defined' in patch_suse_locks.stdout"
+        fail_msg: >-
+          Existen bloqueos previos.
+          Se requiere revision antes del parcheo.
+
+    - name: SUSE | registrar kernels instalados
+      ansible.builtin.command: rpm -qa 'kernel*'
+      register: patch_suse_kernel_before
+      changed_when: false
+
+    - name: SUSE | crear bloqueo temporal
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - addlock
+          - --comment
+          - VIKO_AAP_KERNEL_PROTECTION
+          - 'kernel-*'
+          - 'ds_agent'
+          - 'ds-agent'
+      register: patch_suse_lock_created
+
+    - name: SUSE | comprobar bloqueo
+      ansible.builtin.command: zypper locks
+      register: patch_suse_lock_check
+      changed_when: false
+
+    - name: SUSE | exigir proteccion activa
+      ansible.builtin.assert:
+        that:
+          - "'kernel-*' in patch_suse_lock_check.stdout"
+          - "'ds_agent' in patch_suse_lock_check.stdout"
+          - "'ds-agent' in patch_suse_lock_check.stdout"
+
+    - name: SUSE | simular actualizacion del gestor
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - --no-refresh
+          - patch
+          - --updatestack-only
+          - --dry-run
+      register: patch_suse_stack_sim
+      changed_when: false
+      failed_when: patch_suse_stack_sim.rc not in [0, 103]
+
+    - name: SUSE | actualizar gestor de paquetes
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - --no-refresh
+          - patch
+          - --updatestack-only
+      register: patch_suse_stack
+      failed_when: patch_suse_stack.rc not in [0, 103]
+      changed_when: >-
+        patch_suse_stack.rc == 103 or
+        'Nothing to do' not in patch_suse_stack.stdout
+
+    - name: SUSE | simular parches restantes
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - --no-refresh
+          - patch
+          - --skip-not-applicable-patches
+          - --dry-run
+      register: patch_suse_patch_sim
+      changed_when: false
+
+    - name: SUSE | aplicar parches compatibles
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - --no-refresh
+          - patch
+          - --skip-not-applicable-patches
+      register: patch_suse_advisories
+      failed_when: patch_suse_advisories.rc not in [0, 102]
+      changed_when: >-
+        'Nothing to do' not in patch_suse_advisories.stdout
+
+    - name: SUSE | simular paquetes restantes
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - --no-refresh
+          - update
+          - --dry-run
+      register: patch_suse_update_sim
+      changed_when: false
+
+    - name: SUSE | actualizar paquetes restantes
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - --no-refresh
+          - update
+      register: patch_suse_packages
+      failed_when: patch_suse_packages.rc not in [0, 102]
+      changed_when: >-
+        'Nothing to do' not in patch_suse_packages.stdout
+
+    - name: SUSE | verificar kernels instalados
+      ansible.builtin.command: rpm -qa 'kernel*'
+      register: patch_suse_kernel_after
+      changed_when: false
+
+    - name: SUSE | comprobar integridad del kernel
+      ansible.builtin.assert:
+        that:
+          - >-
+            (patch_suse_kernel_before.stdout_lines | sort)
+            ==
+            (patch_suse_kernel_after.stdout_lines | sort)
+        fail_msg: "Cambio inesperado en paquetes de kernel."
+
+    - name: SUSE | registrar alcance protegido
+      ansible.builtin.set_fact:
+        patch_repository_warnings: >-
+          {{
+            patch_repository_warnings | default([])
+            + ['SUSE: kernel y agente Trend protegidos durante el parcheo.']
+          }}
+
+  always:
+
+    - name: SUSE | retirar bloqueo temporal
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - removelock
+          - 'kernel-*'
+          - 'ds_agent'
+          - 'ds-agent'
+      when:
+        - patch_suse_lock_created is defined
+        - patch_suse_lock_created.rc | default(1) == 0
+
+    - name: SUSE | verificar retiro del bloqueo
+      ansible.builtin.command: zypper locks
+      register: patch_suse_final_locks
+      changed_when: false
+      when:
+        - patch_suse_lock_created is defined
+        - patch_suse_lock_created.rc | default(1) == 0
+
+    - name: SUSE | comprobar limpieza
+      ansible.builtin.assert:
+        that:
+          - "'There are no package locks defined' in patch_suse_final_locks.stdout"
+      when:
+        - patch_suse_lock_created is defined
+        - patch_suse_lock_created.rc | default(1) == 0

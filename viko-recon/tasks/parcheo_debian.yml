@@ -1,61 +1,269 @@
 ---
-- name: APT | actualizar metadata
-  ansible.builtin.apt:
-    update_cache: true
-  become: true
-
-- name: APT | consultar paquetes de kernel instalados
-  ansible.builtin.shell: |
-    set -o pipefail
-    dpkg-query -W -f='${Package}\t${db:Status-Abbrev}\n' |
-    awk '$2 == "ii" && $1 ~ /^(linux-|kernel-)/ {print $1}'
-  args:
-    executable: /bin/bash
-  register: patch_kernel_packages
-  changed_when: false
-
-- name: APT | consultar retenciones existentes
-  ansible.builtin.command: apt-mark showhold
-  register: patch_existing_holds
-  changed_when: false
-
-- name: APT | determinar retenciones temporales
+- name: APT | inicializar advertencias
   ansible.builtin.set_fact:
-    patch_temporary_holds: >-
-      {{ patch_kernel_packages.stdout_lines
-         | difference(patch_existing_holds.stdout_lines)
-         if not (patch_allow_kernel | bool) else [] }}
+    patch_repository_warnings: []
+    patch_apt_options: []
 
-- name: APT | actualizacion controlada
+- name: APT | parcheo con control de repositorios
   become: true
   block:
-    - name: APT | retener paquetes de kernel
-      ansible.builtin.command:
-        argv: "{{ ['apt-mark', 'hold'] + patch_temporary_holds }}"
-      when: patch_temporary_holds | length > 0
+    - name: APT | mantener kernel protegido
+      ansible.builtin.assert:
+        that:
+          - not (patch_allow_kernel | bool)
+        fail_msg: "Kernel pendiente de validacion efectiva KSP."
 
-    - name: APT | simular actualizacion
-      ansible.builtin.command: apt-get -s upgrade
-      register: patch_apt_simulation
+    - name: APT | actualizar metadata estrictamente
+      ansible.builtin.command: apt-get -o APT::Update::Error-Mode=any update
+      register: patch_apt_refresh
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: APT | recuperar repositorio Instana con error
+      when: patch_apt_refresh.rc != 0
+      block:
+        - name: APT | confirmar error conocido de Instana
+          ansible.builtin.assert:
+            that:
+              - "'packages.instana.io' in patch_apt_refresh.stderr"
+              - "'401' in patch_apt_refresh.stderr"
+            fail_msg: "Error APT distinto al caso conocido de Instana."
+
+        - name: APT | crear espacio temporal
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: viko-apt-
+          register: patch_apt_workspace
+
+        - name: APT | preparar repositorios aislados
+          ansible.builtin.shell: |
+            python3 - <<'PYCODE'
+            from pathlib import Path
+            from urllib.parse import urlsplit
+            import shutil
+            import os
+            import re
+
+            root = Path(os.environ['VIKO_APT_DIR'])
+            root.chmod(0o755)
+
+            dest = root / 'sources'
+            dest.mkdir(mode=0o755)
+
+            lists = root / 'lists'
+            lists.mkdir(mode=0o755)
+
+            excluded = 0
+
+            for p in Path('/etc/apt/sources.list.d').iterdir():
+                if p.suffix not in ('.list', '.sources'):
+                    continue
+
+                if not p.is_file():
+                    continue
+
+                content = p.read_text()
+
+                lines = [
+                    x.strip() for x in content.splitlines()
+                    if x.strip() and not x.lstrip().startswith('#')
+                ]
+
+                if p.suffix == '.list' and lines:
+                    urls = [
+                        re.findall(r'https?://[^ ]+', x)
+                        for x in lines
+                    ]
+
+                    if all(
+                        u and all(
+                            urlsplit(v).hostname == 'packages.instana.io'
+                            for v in u
+                        )
+                        for u in urls
+                    ):
+                        excluded += 1
+                        continue
+
+                shutil.copyfile(p, dest / p.name)
+                (dest / p.name).chmod(0o600)
+
+            if excluded == 0:
+                raise SystemExit(
+                    'No se encontro repositorio Instana aislable'
+                )
+
+            print(excluded)
+            PYCODE
+          environment:
+            VIKO_APT_DIR: "{{ patch_apt_workspace.path }}"
+          register: patch_instana_excluded
+          no_log: true
+
+        - name: APT | definir configuracion temporal
+          ansible.builtin.set_fact:
+            patch_apt_options:
+              - -o
+              - "Dir::Etc::sourceparts={{ patch_apt_workspace.path }}/sources"
+              - -o
+              - "Dir::State::lists={{ patch_apt_workspace.path }}/lists"
+
+        - name: APT | reintentar metadata sin Instana
+          ansible.builtin.command:
+            argv: >-
+              {{
+                ['apt-get'] + patch_apt_options
+                + ['-o', 'APT::Update::Error-Mode=any', 'update']
+              }}
+          changed_when: false
+          no_log: true
+
+        - name: APT | registrar advertencia
+          ansible.builtin.set_fact:
+            patch_repository_warnings:
+              - "Instana excluido temporalmente por HTTP 401."
+              - "Archivos originales de repositorios conservados."
+
+    - name: APT | consultar candidatos antes de retenciones
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['apt-get'] + patch_apt_options
+            + ['-s', 'upgrade', '--with-new-pkgs']
+          }}
+      register: patch_apt_candidates
       changed_when: false
       environment:
         LC_ALL: C
 
-    - name: APT | impedir actualizacion de kernel no autorizada
-      ansible.builtin.assert:
-        that:
-          - patch_apt_simulation.stdout_lines | select('match', '^Inst (linux-|kernel-)') | list | length == 0
-        fail_msg: "La simulacion incluye paquetes de kernel."
-      when: not (patch_allow_kernel | bool)
+    - name: Trend | identificar kernels candidatos
+      ansible.builtin.set_fact:
+        patch_kernel_candidates: >-
+          {{
+            patch_apt_candidates.stdout_lines
+            | select('match', '^Inst linux-image-[0-9]')
+            | map('regex_replace', '^Inst linux-image-([^ ]+).*$', '\\1')
+            | list | unique
+          }}
 
-    - name: APT | actualizar paquetes
-      ansible.builtin.apt:
-        upgrade: safe
-        force_apt_get: true
-      register: patch_debian
+    - name: Trend | comparar candidatos con catalogo
+      ansible.builtin.set_fact:
+        patch_kernel_unlisted: >-
+          {{
+            patch_kernel_candidates
+            | difference(patch_trend_supported_kernels)
+          }}
+
+    - name: Trend | registrar validacion de candidatos
+      ansible.builtin.set_fact:
+        patch_trend_evidence:
+          agente: "{{ patch_trend_detected }}"
+          version: "{{ patch_trend_version.stdout }}"
+          plataforma: "{{ patch_trend_platform }}"
+          arquitectura: "{{ patch_trend_arch }}"
+          kernel_actual: "{{ ansible_kernel }}"
+          candidatos: "{{ patch_kernel_candidates }}"
+          candidatos_no_listados: "{{ patch_kernel_unlisted }}"
+          catalogo_http: "{{ patch_trend_catalog.status | default('N/D') }}"
+          ksp: PENDIENTE_VALIDACION
+
+    - name: Trend | mostrar evidencia
+      ansible.builtin.debug:
+        var: patch_trend_evidence
+
+    - name: APT | consultar paquetes de kernel instalados
+      ansible.builtin.shell: |
+        set -o pipefail
+        dpkg-query -W -f='${Package}\t${db:Status-Abbrev}\n' |
+        awk '$2 == "ii" && $1 ~ /^(linux-|kernel-|ds-agent$|ds_agent$)/ {print $1}'
+      args:
+        executable: /bin/bash
+      register: patch_kernel_packages
+      changed_when: false
+
+    - name: APT | consultar retenciones existentes
+      ansible.builtin.command: apt-mark showhold
+      register: patch_existing_holds
+      changed_when: false
+
+    - name: APT | determinar retenciones temporales
+      ansible.builtin.set_fact:
+        patch_temporary_holds: >-
+          {{ patch_kernel_packages.stdout_lines
+             | difference(patch_existing_holds.stdout_lines)
+             if not (patch_allow_kernel | bool) else [] }}
+
+    - name: APT | actualizacion controlada
+      become: true
+      block:
+        - name: APT | retener paquetes de kernel
+          ansible.builtin.command:
+            argv: "{{ ['apt-mark', 'hold'] + patch_temporary_holds }}"
+          when: patch_temporary_holds | length > 0
+
+        - name: APT | simular actualizacion
+          ansible.builtin.command:
+            argv: >-
+              {{
+                ['apt-get'] + patch_apt_options
+                + ['-s', 'upgrade', '--with-new-pkgs']
+              }}
+          register: patch_apt_simulation
+          changed_when: false
+          environment:
+            LC_ALL: C
+
+        - name: APT | impedir actualizacion de kernel no autorizada
+          ansible.builtin.assert:
+            that:
+              - patch_apt_simulation.stdout_lines | select('match', '^(Inst|Remv) (linux-|kernel-|ds-agent|ds_agent)') | list | length == 0
+            fail_msg: "La simulacion incluye paquetes protegidos de kernel o Trend."
+          when: not (patch_allow_kernel | bool)
+
+        - name: APT | actualizar paquetes
+          ansible.builtin.command:
+            argv: >-
+              {{
+                ['apt-get'] + patch_apt_options
+                + [
+                  '-y',
+                  '-o', 'Dpkg::Options::=--force-confdef',
+                  '-o', 'Dpkg::Options::=--force-confold',
+                  'upgrade', '--with-new-pkgs'
+                ]
+              }}
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+            LC_ALL: C
+          register: patch_debian
+          changed_when: >-
+            '0 upgraded, 0 newly installed' not in patch_debian.stdout
+
+      always:
+        - name: APT | retirar solamente retenciones temporales
+          ansible.builtin.command:
+            argv: "{{ ['apt-mark', 'unhold'] + patch_temporary_holds }}"
+          when: patch_temporary_holds | length > 0
+
+    - name: APT | consultar pendientes con repositorios utilizados
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['apt'] + patch_apt_options
+            + ['list', '--upgradable']
+          }}
+      register: patch_apt_remaining
+      changed_when: false
+      failed_when: false
+      environment:
+        LC_ALL: C
 
   always:
-    - name: APT | retirar solamente retenciones temporales
-      ansible.builtin.command:
-        argv: "{{ ['apt-mark', 'unhold'] + patch_temporary_holds }}"
-      when: patch_temporary_holds | length > 0
+    - name: APT | eliminar configuracion temporal
+      ansible.builtin.file:
+        path: "{{ patch_apt_workspace.path }}"
+        state: absent
+      when:
+        - patch_apt_workspace is defined
+        - patch_apt_workspace.path is defined

@@ -1,0 +1,103 @@
+---
+- name: RHEL | inicializar control de repositorios
+  ansible.builtin.set_fact:
+    patch_rhel_disabled_repos: []
+    patch_repository_warnings: []
+
+- name: RHEL | comprobar repositorios
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - --refresh
+      - --setopt=*.skip_if_unavailable=False
+      - makecache
+  become: true
+  register: patch_rhel_refresh
+  changed_when: false
+  failed_when: false
+  no_log: true
+  environment:
+    LC_ALL: C
+
+- name: RHEL | gestionar error de repositorio
+  when: patch_rhel_refresh.rc != 0
+  block:
+    - name: RHEL | identificar repositorios con error
+      ansible.builtin.set_fact:
+        patch_rhel_failed_ids: >-
+          {{
+            (patch_rhel_refresh.stdout ~
+             patch_rhel_refresh.stderr)
+            | regex_findall(
+                "Failed to download metadata for repo '([^']+)'"
+              )
+            | unique | list
+          }}
+      no_log: true
+
+    - name: RHEL | comprobar que el error corresponde a Instana
+      ansible.builtin.assert:
+        that:
+          - patch_rhel_failed_ids | length == 1
+          - patch_rhel_failed_ids[0] is search('(?i)instana')
+          - patch_rhel_refresh.stderr is search('401')
+        fail_msg: "Error de repositorio no autorizado para exclusion."
+      no_log: true
+
+    - name: RHEL | comprobar origen del repositorio
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import configparser
+            import glob
+            import sys
+            from urllib.parse import urlsplit
+
+            repo = sys.argv[1]
+            matches = []
+
+            for path in glob.glob('/etc/yum.repos.d/*.repo'):
+                c = configparser.ConfigParser(interpolation=None)
+                c.read(path)
+                if c.has_section(repo):
+                    urls = c.get(repo, 'baseurl', fallback='').split()
+                    matches.append(
+                        bool(urls) and all(
+                            urlsplit(u).scheme == 'https'
+                            and urlsplit(u).hostname == 'packages.instana.io'
+                            for u in urls
+                        )
+                        and not c.get(repo, 'mirrorlist', fallback='').strip()
+                        and not c.get(repo, 'metalink', fallback='').strip()
+                    )
+
+            sys.exit(0 if matches == [True] else 1)
+          - "{{ patch_rhel_failed_ids[0] }}"
+      become: true
+      changed_when: false
+      no_log: true
+
+    - name: RHEL | excluir repositorio Instana
+      ansible.builtin.set_fact:
+        patch_rhel_disabled_repos: "{{ patch_rhel_failed_ids }}"
+
+    - name: RHEL | reintentar sin repositorio afectado
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - --refresh
+          - --setopt=*.skip_if_unavailable=False
+          - "--disablerepo={{ patch_rhel_disabled_repos[0] }}"
+          - makecache
+      become: true
+      changed_when: false
+      no_log: true
+      environment:
+        LC_ALL: C
+
+    - name: RHEL | registrar advertencia
+      ansible.builtin.set_fact:
+        patch_repository_warnings:
+          - "Repositorio Instana excluido temporalmente por HTTP 401."
