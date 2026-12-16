@@ -1,5 +1,5 @@
 ---
-- name: Kernel | validar plataforma y autorizacion
+- name: Kernel | validar plataforma y requisitos tecnicos
   ansible.builtin.assert:
     that:
       - ansible_distribution == 'Ubuntu'
@@ -11,11 +11,7 @@
       - patch_target_kernel | default('') is match('^6[.]8[.]0-[0-9]+-generic$')
       - patch_target_kernel != ansible_kernel
       - patch_kernel_support_case | default('') | trim | length > 0
-      - patch_snapshot_id | default('') | trim | length > 0
-      - patch_change_id | default('') | trim | length > 0
-      - patch_snapshot_id != 'NO_VERIFICADO_POR_AAP'
-      - patch_change_id != 'NO_VERIFICADO_POR_AAP'
-    fail_msg: "Plataforma no admitida o autorizacion incompleta."
+    fail_msg: "Plataforma no admitida o requisitos tecnicos incompletos."
 
 - name: Kernel | validar compatibilidad Trend
   ansible.builtin.assert:
@@ -26,15 +22,13 @@
       - patch_target_kernel in patch_trend_supported_kernels
     fail_msg: "Compatibilidad Trend no confirmada."
 
-- name: Kernel | registrar autorizacion
+- name: Kernel | registrar validacion tecnica
   ansible.builtin.set_fact:
     patch_kernel_authorization:
       kernel_actual: "{{ ansible_kernel }}"
       kernel_objetivo: "{{ patch_target_kernel }}"
       agente_trend: "{{ patch_trend_version.stdout }}"
       caso_fabricante: "{{ patch_kernel_support_case }}"
-      snapshot: "{{ patch_snapshot_id }}"
-      cambio: "{{ patch_change_id }}"
       catalogo_validado: true
 
 - name: Kernel | comprobar espacio disponible

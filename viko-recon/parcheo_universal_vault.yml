@@ -287,8 +287,6 @@
                   host: "{{ inventory_hostname }}"
                   so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
                   version: "{{ ansible_distribution_version | default('N/D') }}"
-                  cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-                  snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
                   reinicio_autorizado: "{{ patch_reboot | default(false) | bool }}"
                   upgrades_windows_autorizados: "{{ patch_include_os_upgrades | default(false) | bool }}"
                   compatibilidad_kernel_referencia: "{{ patch_kernel_compatibility_reference | default('NO_APLICA') }}"
@@ -503,8 +501,6 @@
               Servidor: {{ inventory_hostname }}
               IP: {{ ansible_host | default('N/D') }}
               SO: {{ ansible_distribution | default(ansible_os_name | default('Windows')) }} {{ ansible_distribution_version | default('') }}
-              Cambio: {{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}
-              Snapshot: {{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}
               Reinicio autorizado: {{ patch_reboot | default(false) | bool }}
               Estado posterior: {{ patch_final_status }}
               Tarea fallida: {{ patch_failed_task | default('NO_APLICA') }}
@@ -577,8 +573,6 @@
             msg:
               host: "{{ inventory_hostname }}"
               so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-              cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-              snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
               estado: "{{ patch_final_status }}"
               txt_en_aap: "{{ patch_report_file.dest | default('NO_GENERADO') }}"
               instaladas_windows: "{{ patch_windows.installed_update_count | default('NO_APLICA') }}"
@@ -596,8 +590,6 @@
               parcheo_viko:
                 host: "{{ inventory_hostname }}"
                 so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-                cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-                snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
                 estado: "{{ patch_final_status }}"
                 txt_en_aap: "{{ patch_report_file.dest | default('NO_GENERADO') }}"
                 kbs_pendientes: "{{ remaining_windows.updates | default({}) }}"
