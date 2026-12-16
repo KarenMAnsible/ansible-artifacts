@@ -1,15 +1,18 @@
 ---
 # viko-recon/parcheo_universal_vault.yml en ansible-artifacts.
 # Un host exacto por ejecución. Reutiliza el cargador y Vault existentes.
-# Instala parches solo con confirmación, snapshot y ventana declarados.
+# Ejecutar únicamente dentro de una ventana autorizada por correo.
 - name: VIKO | Parcheo controlado por host
-  hosts: "{{ patch_target | mandatory }}"
+  hosts: all
   gather_facts: false
   become: false
   serial: 1
   vars:
     patch_report_dir: /viko-reportes/TXT
     patch_critical_disk_pct: 95
+    patch_reboot: true
+    patch_allow_kernel: false
+    patch_include_os_upgrades: false
     patch_windows_standard_categories:
       - Application
       - Connectors
@@ -25,22 +28,14 @@
       - Updates
 
   pre_tasks:
-    - name: Exigir alcance, ventana, snapshot y confirmación
+    - name: Exigir alcance exacto y proteger nodo AAP
       ansible.builtin.assert:
         that:
-          - patch_target == inventory_hostname
-          - ansible_limit | default('') == patch_target
-          - patch_confirmation | default('') == 'APLICAR_PARCHES_VIKO'
-          - patch_snapshot_id | default('') | trim | length > 0
-          - patch_change_id | default('') | trim | length > 0
-          - (patch_snapshot_id | default('') | trim | upper) not in ['ID_REAL_DEL_SNAPSHOT', 'ID_DEL_SNAPSHOT', 'PENDIENTE']
-          - (patch_change_id | default('') | trim | upper) not in ['TICKET_REAL_DEL_CAMBIO', 'TICKET_REAL_DE_CAMBIO', 'TICKET_REAL_DEL_PILOTO', 'PENDIENTE']
-          - patch_window_confirmed | default(false) | bool
+          - ansible_play_hosts_all | length == 1
+          - ansible_limit | default('') == inventory_hostname
           - inventory_hostname not in ['ansible-viko', 'alibaba_viko_ecs_ansible']
-        fail_msg: >-
-          Usar Limit igual al alias exacto, cambio y snapshot reales, y ventana confirmada.
-          Los textos de ejemplo no son referencias válidas.
-          Este playbook no actualiza el nodo de AAP.
+          - patch_access_mode | default('') in ['password', 'key']
+        fail_msg: "Seleccionar un unico alias exacto mediante Limit."
 
     - name: Comprobar montaje de evidencia antes de modificar el servidor
       ansible.builtin.stat:
@@ -63,7 +58,8 @@
     - name: Validar modo y familia del acceso
       ansible.builtin.assert:
         that:
-          - _viko_access.mode == 'password'
+          - _viko_access.mode == patch_access_mode
+          - _viko_access.mode != 'key' or _viko_access.family == 'linux'
           - _viko_access.family in ['linux', 'windows']
         fail_msg: "Este alias requiere una plantilla distinta o no tiene SO clasificado."
       no_log: true
@@ -178,14 +174,35 @@
           'Security update for the Linux Kernel' in patch_suse_pre_patches.stdout
           or patch_suse_pre_packages.stdout_lines | select('search', '\\|\\s*kernel-(default|default-base)\\s*\\|') | list | length > 0
 
+    - name: Linux | exigir compatibilidad para actualizar kernel
+      ansible.builtin.assert:
+        that:
+          - patch_kernel_compatibility_confirmed | default(false) | bool
+          - patch_kernel_compatibility_reference | default('') | trim | length > 0
+        fail_msg: "Actualizar kernel requiere compatibilidad documentada."
+      when:
+        - _viko_access.family == 'linux'
+        - patch_allow_kernel | bool
+
+    - name: SUSE | bloquear kernel no autorizado
+      ansible.builtin.assert:
+        that:
+          - patch_suse_pre_patches.stdout is not search('(?i)kernel')
+          - patch_suse_pre_packages.stdout is not search('(?i)kernel-')
+        fail_msg: "Hay actualizaciones de kernel pendientes. Parcheo detenido."
+      when:
+        - _viko_access.family == 'linux'
+        - ansible_os_family == 'Suse'
+        - not (patch_allow_kernel | bool)
+
     - name: Registrar inicio y alcance
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
           so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
           version: "{{ ansible_distribution_version | default('N/D') }}"
-          cambio: "{{ patch_change_id }}"
-          snapshot: "{{ patch_snapshot_id }}"
+          cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
+          snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
           reinicio_autorizado: "{{ patch_reboot | default(false) | bool }}"
           upgrades_windows_autorizados: "{{ patch_include_os_upgrades | default(false) | bool }}"
           compatibilidad_kernel_referencia: "{{ patch_kernel_compatibility_reference | default('NO_APLICA') }}"
@@ -197,6 +214,7 @@
         state: latest
         update_only: true
         update_cache: true
+        exclude: "{{ [] if patch_allow_kernel | bool else ['kernel*'] }}"
       become: true
       register: patch_rhel
       when:
@@ -209,17 +227,17 @@
         - _viko_access.family == 'linux'
         - ansible_os_family == 'Suse'
 
-    - name: Debian/Ubuntu | actualizar paquetes sin cambio mayor de distribución
-      ansible.builtin.apt:
-        update_cache: true
-        upgrade: safe
-      become: true
-      register: patch_debian
+    - name: Debian/Ubuntu | proteger kernel y actualizar
+      ansible.builtin.include_tasks: tasks/parcheo_debian.yml
       when:
         - _viko_access.family == 'linux'
         - ansible_os_family == 'Debian'
 
-    - name: Linux | reiniciar si hubo cambios y la ventana lo autoriza
+    - name: Linux | detectar reinicio requerido
+      ansible.builtin.include_tasks: tasks/parcheo_reinicio_linux.yml
+      when: _viko_access.family == 'linux'
+
+    - name: Linux | reiniciar solamente si es requerido
       ansible.builtin.reboot:
         reboot_timeout: 3600
         post_reboot_delay: 30
@@ -227,12 +245,8 @@
       register: patch_linux_reboot
       when:
         - _viko_access.family == 'linux'
-        - patch_reboot | default(false) | bool
-        - >-
-          patch_rhel.changed | default(false) or
-          patch_suse_advisories.changed | default(false) or
-          patch_suse_packages.changed | default(false) or
-          patch_debian.changed | default(false)
+        - patch_reboot | bool
+        - patch_reboot_status | default('NO_DETERMINADO') == 'REQUERIDO'
 
     - name: Windows | instalar todas las categorías aprobadas
       ansible.windows.win_updates:
@@ -341,10 +355,19 @@
           Servidor: {{ inventory_hostname }}
           IP: {{ ansible_host | default('N/D') }}
           SO: {{ ansible_distribution | default(ansible_os_name | default('Windows')) }} {{ ansible_distribution_version | default('') }}
-          Cambio: {{ patch_change_id }}
-          Snapshot: {{ patch_snapshot_id }}
+          Cambio: {{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}
+          Snapshot: {{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}
           Reinicio autorizado: {{ patch_reboot | default(false) | bool }}
           Estado posterior: {{ patch_final_status }}
+          Alcance: Actualizaciones generales de repositorios
+          Kernel autorizado: {{ patch_allow_kernel | bool }}
+          Kernel inicial: {{ ansible_kernel | default('N/A') }}
+          Reinicio Linux requerido: {{ patch_reboot_status | default('NO_APLICA') }}
+          Reinicio Linux ejecutado: {{ patch_linux_reboot.rebooted | default(false) }}
+          Resultado APT:
+          {{ patch_debian.stdout | default('N/A') }}
+          Resultado DNF:
+          {{ patch_rhel.results | default([]) | to_nice_json }}
 
           Windows - actualizaciones encontradas/instaladas/fallidas:
           {{ patch_windows.found_update_count | default('N/A') }}/{{ patch_windows.installed_update_count | default('N/A') }}/{{ patch_windows.failed_update_count | default('N/A') }}
@@ -369,8 +392,8 @@
         msg:
           host: "{{ inventory_hostname }}"
           so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-          cambio: "{{ patch_change_id }}"
-          snapshot: "{{ patch_snapshot_id }}"
+          cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
+          snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
           estado: "{{ patch_final_status }}"
           txt_en_aap: "{{ patch_report_file.dest }}"
           instaladas_windows: "{{ patch_windows.installed_update_count | default('NO_APLICA') }}"
@@ -388,8 +411,8 @@
           parcheo_viko:
             host: "{{ inventory_hostname }}"
             so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-            cambio: "{{ patch_change_id }}"
-            snapshot: "{{ patch_snapshot_id }}"
+            cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
+            snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
             estado: "{{ patch_final_status }}"
             txt_en_aap: "{{ patch_report_file.dest }}"
             kbs_pendientes: "{{ remaining_windows.updates | default({}) }}"

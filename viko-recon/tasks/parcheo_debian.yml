@@ -1,0 +1,61 @@
+---
+- name: APT | actualizar metadata
+  ansible.builtin.apt:
+    update_cache: true
+  become: true
+
+- name: APT | consultar paquetes de kernel instalados
+  ansible.builtin.shell: |
+    set -o pipefail
+    dpkg-query -W -f='${Package}\t${db:Status-Abbrev}\n' |
+    awk '$2 == "ii" && $1 ~ /^(linux-|kernel-)/ {print $1}'
+  args:
+    executable: /bin/bash
+  register: patch_kernel_packages
+  changed_when: false
+
+- name: APT | consultar retenciones existentes
+  ansible.builtin.command: apt-mark showhold
+  register: patch_existing_holds
+  changed_when: false
+
+- name: APT | determinar retenciones temporales
+  ansible.builtin.set_fact:
+    patch_temporary_holds: >-
+      {{ patch_kernel_packages.stdout_lines
+         | difference(patch_existing_holds.stdout_lines)
+         if not (patch_allow_kernel | bool) else [] }}
+
+- name: APT | actualizacion controlada
+  become: true
+  block:
+    - name: APT | retener paquetes de kernel
+      ansible.builtin.command:
+        argv: "{{ ['apt-mark', 'hold'] + patch_temporary_holds }}"
+      when: patch_temporary_holds | length > 0
+
+    - name: APT | simular actualizacion
+      ansible.builtin.command: apt-get -s upgrade
+      register: patch_apt_simulation
+      changed_when: false
+      environment:
+        LC_ALL: C
+
+    - name: APT | impedir actualizacion de kernel no autorizada
+      ansible.builtin.assert:
+        that:
+          - patch_apt_simulation.stdout_lines | select('match', '^Inst (linux-|kernel-)') | list | length == 0
+        fail_msg: "La simulacion incluye paquetes de kernel."
+      when: not (patch_allow_kernel | bool)
+
+    - name: APT | actualizar paquetes
+      ansible.builtin.apt:
+        upgrade: safe
+        force_apt_get: true
+      register: patch_debian
+
+  always:
+    - name: APT | retirar solamente retenciones temporales
+      ansible.builtin.command:
+        argv: "{{ ['apt-mark', 'unhold'] + patch_temporary_holds }}"
+      when: patch_temporary_holds | length > 0

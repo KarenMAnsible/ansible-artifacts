@@ -1,0 +1,53 @@
+---
+- name: Inicializar estado de reinicio
+  ansible.builtin.set_fact:
+    patch_reboot_status: NO_DETERMINADO
+
+- name: Ubuntu/Debian | comprobar marcador de reinicio
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: patch_debian_reboot
+  when: ansible_os_family == 'Debian'
+
+- name: Ubuntu/Debian | registrar estado
+  ansible.builtin.set_fact:
+    patch_reboot_status: >-
+      {{ 'REQUERIDO' if patch_debian_reboot.stat.exists
+         else 'NO_DETERMINADO' }}
+  when: ansible_os_family == 'Debian'
+
+- name: RHEL | consultar necesidad de reinicio
+  ansible.builtin.command: needs-restarting -r
+  become: true
+  register: patch_rhel_reboot
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == 'RedHat'
+
+- name: RHEL | registrar estado
+  ansible.builtin.set_fact:
+    patch_reboot_status: >-
+      {{ 'REQUERIDO' if patch_rhel_reboot.rc == 1
+         else 'NO_REQUERIDO' if patch_rhel_reboot.rc == 0
+         else 'NO_DETERMINADO' }}
+  when: ansible_os_family == 'RedHat'
+
+- name: SUSE | consultar necesidad de reinicio
+  ansible.builtin.command: zypper --non-interactive needs-rebooting
+  become: true
+  register: patch_suse_reboot
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == 'Suse'
+
+- name: SUSE | registrar estado
+  ansible.builtin.set_fact:
+    patch_reboot_status: >-
+      {{ 'REQUERIDO' if patch_suse_reboot.rc == 102
+         else 'NO_REQUERIDO' if patch_suse_reboot.rc == 0
+         else 'NO_DETERMINADO' }}
+  when: ansible_os_family == 'Suse'
+
+- name: Mostrar necesidad de reinicio
+  ansible.builtin.debug:
+    var: patch_reboot_status
