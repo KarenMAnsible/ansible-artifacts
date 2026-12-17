@@ -1,0 +1,30 @@
+---
+- name: SAP Windows | recolector acotado PowerShell
+  ansible.windows.win_powershell:
+    error_action: stop
+    script: |
+      $config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{ {'seconds':sap_scan_seconds | int, 'extra_roots':sap_extra_windows_roots, 'query_versions':sap_query_versions | bool} | to_json | b64encode }}')) | ConvertFrom-Json
+      $source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{ lookup("ansible.builtin.file", playbook_dir ~ "/scripts/collect_sap_windows.ps1") | b64encode }}'))
+      & ([scriptblock]::Create($source)) $config
+  register: _sap_collector
+  changed_when: false
+  failed_when: false
+  timeout: "{{ (sap_scan_seconds | int) + 45 }}"
+  no_log: true
+
+- name: SAP Windows | registrar cobertura si no hay evidencia
+  ansible.builtin.set_fact:
+    _sap_result:
+      status: no_evaluado
+      platform: windows
+      reason: "{{ 'Conexion WinRM no disponible' if _sap_collector.unreachable | default(false) else 'Recolector PowerShell sin evidencia valida' }}"
+      observations: []
+      errors: []
+
+- name: SAP Windows | incorporar evidencia valida
+  ansible.builtin.set_fact:
+    _sap_result: "{{ (_sap_collector.host_out | regex_findall('VIKO_SAP_JSON:([^\r\n]+)') | last) | from_json }}"
+  no_log: true
+  when:
+    - not (_sap_collector.unreachable | default(false))
+    - _sap_collector.host_out | default('') is search('VIKO_SAP_JSON:')

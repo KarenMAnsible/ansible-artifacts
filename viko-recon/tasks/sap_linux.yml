@@ -1,0 +1,55 @@
+---
+- name: SAP Linux | localizar Python 3.6 o superior
+  ansible.builtin.raw: |
+    for p in python3 /usr/libexec/platform-python /usr/bin/python3 /usr/local/bin/python3 python3.6; do
+      command -v "$p" >/dev/null 2>&1 || continue
+      "$p" -B -c 'import sys; print("VIKO_PY="+sys.executable) if sys.version_info >= (3,6) else sys.exit(4)' 2>/dev/null && exit 0
+    done
+    exit 3
+  register: _sap_py
+  changed_when: false
+  failed_when: false
+  timeout: 30
+
+- name: SAP Linux | registrar preflight fallido
+  ansible.builtin.set_fact:
+    _sap_result:
+      status: no_evaluado
+      platform: linux
+      reason: "{{ 'Conexion SSH no disponible' if _sap_py.unreachable | default(false) else 'Python compatible no localizado o preflight fallido' }}"
+      observations: []
+      errors: []
+
+- name: SAP Linux | recolector acotado sin instalacion de paquetes
+  ansible.builtin.raw: |
+    {{ (_sap_py.stdout | regex_findall('VIKO_PY=([^\r\n]+)') | first) | quote }} -B - {{ {'seconds': sap_scan_seconds | int, 'extra_roots': sap_extra_linux_roots, 'query_versions': sap_query_versions | bool} | to_json | b64encode | quote }} <<'VIKO_SAP_PY'
+    {{ lookup('ansible.builtin.file', playbook_dir ~ '/scripts/collect_sap_linux.py') }}
+    VIKO_SAP_PY
+  register: _sap_collector
+  changed_when: false
+  failed_when: false
+  timeout: "{{ (sap_scan_seconds | int) + 45 }}"
+  no_log: true
+  when:
+    - not (_sap_py.unreachable | default(false))
+    - _sap_py.stdout | default('') is search('VIKO_PY=')
+
+- name: SAP Linux | registrar fallo del recolector
+  ansible.builtin.set_fact:
+    _sap_result:
+      status: no_evaluado
+      platform: linux
+      reason: "{{ 'Conexion SSH no disponible durante la recoleccion' if _sap_collector.unreachable | default(false) else 'Recolector sin evidencia valida' }}"
+      observations: []
+      errors: []
+  when: not (_sap_collector.skipped | default(false))
+
+- name: SAP Linux | incorporar evidencia valida
+  ansible.builtin.set_fact:
+    _sap_result: "{{ (_sap_collector.stdout | regex_findall('VIKO_SAP_JSON:([^\r\n]+)') | last) | from_json }}"
+  no_log: true
+  when:
+    - not (_sap_collector.skipped | default(false))
+    - not (_sap_collector.unreachable | default(false))
+    - _sap_collector.rc | default(1) | int == 0
+    - _sap_collector.stdout | default('') is search('VIKO_SAP_JSON:')

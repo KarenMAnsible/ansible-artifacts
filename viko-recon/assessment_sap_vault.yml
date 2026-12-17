@@ -1,0 +1,155 @@
+---
+- name: VIKO | Assessment SAP de solo lectura
+  hosts: "all:!localhost"
+  gather_facts: false
+  strategy: linear
+  ignore_unreachable: true
+  become: false
+  vars:
+    sap_access_mode: password
+    sap_max_hosts: 20
+    sap_scan_seconds: 120
+    sap_extra_linux_roots: []
+    sap_extra_windows_roots: []
+    sap_query_versions: true
+    sap_report_root: /viko-reportes/TXT
+    sap_run_id: "{{ awx_job_id | default(tower_job_id | default('')) }}"
+  pre_tasks:
+    - name: Validar alcance piloto y proteger infraestructura en migracion
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ansible_limit | default('') | trim | length > 0
+          - ansible_play_hosts_all | length > 0
+          - ansible_play_hosts_all | length <= (sap_max_hosts | int)
+          - sap_max_hosts | int >= 1 and sap_max_hosts | int <= 20
+          - ansible_play_hosts_all | select('search', '(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$') | list | length == 0
+          - sap_access_mode in ['password', 'key']
+          - sap_scan_seconds | int >= 30 and sap_scan_seconds | int <= 180
+          - sap_run_id | string is match('^[0-9]+$')
+        fail_msg: "Usar Limit explicito (max. 20 hosts), PASS/KEY, ID numerico de job y excluir BRULUART y AAP."
+      run_once: true
+
+    - name: Verificar montaje de reportes en el EE
+      ansible.builtin.stat:
+        path: "{{ sap_report_root }}"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      register: _sap_mount
+      run_once: true
+
+    - name: Exigir montaje de evidencias
+      ansible.builtin.assert:
+        that:
+          - _sap_mount.stat.isdir | default(false)
+        fail_msg: "Montaje de reportes no disponible; revisar configuracion del EE."
+      run_once: true
+
+    - name: Preparar carpeta unica del job antes de acceder a los equipos
+      ansible.builtin.file:
+        path: "{{ sap_report_root }}/SAP/job_{{ sap_run_id }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      run_once: true
+
+  tasks:
+    - name: Inicializar estado de cobertura
+      ansible.builtin.set_fact:
+        _sap_result:
+          status: no_evaluado
+          reason: Acceso o recoleccion no completados
+          platform: desconocido
+          observations: []
+          errors: []
+
+    - name: Recolectar metadatos y versiones SAP sin modificar servicios
+      block:
+        - name: Cargar acceso por alias desde Vault
+          ansible.builtin.include_tasks: tasks/vault_accesos.yml
+          no_log: true
+
+        - name: Validar modo de autenticacion y exclusion de migracion
+          ansible.builtin.assert:
+            that:
+              - _viko_access.mode == sap_access_mode
+              - _viko_access.mode != 'key' or _viko_access.family == 'linux'
+              - _viko_access.customer | default('') | string is not search('(?i)brul(?:u)?art')
+            fail_msg: "Modo, cliente o alcance no autorizado."
+          no_log: true
+
+        - name: Seleccionar recolector segun familia registrada
+          ansible.builtin.include_tasks: "tasks/sap_{{ _viko_access.family }}.yml"
+
+      rescue:
+        - name: Registrar fallo sin exponer credenciales
+          ansible.builtin.set_fact:
+            _sap_result:
+              status: no_evaluado
+              reason: Validacion de acceso, alcance o recolector fallo; consultar eventos protegidos del job
+              platform: "{{ _viko_access.family | default('desconocido') }}"
+              observations: []
+              errors: []
+
+    - name: Mostrar cobertura por servidor
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          estado: "{{ _sap_result.status }}"
+          observaciones: "{{ _sap_result.observations | default([]) | length }}"
+          motivo: "{{ _sap_result.reason | default('') }}"
+
+    - name: Consolidar todos los objetivos seleccionados una sola vez
+      run_once: true
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      block:
+        - name: Inicializar entrada del reporte
+          ansible.builtin.set_fact:
+            _sap_hosts: []
+
+        - name: Incluir tambien accesos fallidos
+          ansible.builtin.set_fact:
+            _sap_hosts: >-
+              {{ _sap_hosts + [{
+                'host': item,
+                'address': hostvars[item].ansible_host | default(item),
+                'customer': hostvars[item].vuln_customer | default(hostvars[item].cliente | default('SIN_ASIGNAR')),
+                'cloud': hostvars[item].nube | default(item.split('_')[0]),
+                'raw': hostvars[item]._sap_result | default({'status':'no_evaluado','reason':'Sin evidencia','observations':[]})
+              }] }}
+          loop: "{{ ansible_play_hosts_all }}"
+          no_log: true
+
+        - name: Generar TXT, CSV y JSON en el montaje persistente
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/scripts/report_sap.py"
+              - --out
+              - "{{ sap_report_root }}/SAP/job_{{ sap_run_id }}"
+              - --job
+              - "{{ sap_run_id | string }}"
+            stdin: "{{ {'hosts': _sap_hosts} | to_json }}"
+          register: _sap_report
+          changed_when: false
+          timeout: 120
+          no_log: true
+
+        - name: Publicar resumen y ubicacion de evidencias
+          ansible.builtin.set_stats:
+            data:
+              viko_sap_summary: "{{ _sap_report.stdout | from_json }}"
+            aggregate: false
+            per_host: false
+
+        - name: Mostrar resumen final
+          ansible.builtin.debug:
+            msg: "{{ _sap_report.stdout | from_json }}"

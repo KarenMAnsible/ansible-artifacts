@@ -1,0 +1,520 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-12-17",
+  "scope": "11 notas de noviembre y diciembre 2026; versiones publicas, no umbrales de parche. No es catalogo exhaustivo SAP.",
+  "rules": [
+    {
+      "note": "3778530",
+      "cves": [
+        "CVE-2026-76964"
+      ],
+      "cvss_note": 10.0,
+      "product": "AS ABAP / ICM",
+      "published_versions": {
+        "KRNL64UC": [
+          "7.53"
+        ],
+        "KERNEL": [
+          "7.53",
+          "7.54",
+          "7.77",
+          "7.93",
+          "9.16",
+          "9.18",
+          "9.20"
+        ]
+      },
+      "direct": {
+        "icman": {
+          "kind": "kernel",
+          "releases": [
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93",
+            "9.16",
+            "9.18",
+            "9.20"
+          ]
+        }
+      },
+      "related": [
+        "disp+work",
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Contrastar componente y nivel de parche exacto con la nota SAP vigente; solicitar evidencia de correccion al equipo SAP.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3778530"
+    },
+    {
+      "note": "3778556",
+      "cves": [
+        "CVE-2026-89126"
+      ],
+      "cvss_note": 10.0,
+      "product": "Web Dispatcher",
+      "published_versions": {
+        "HDB": [
+          "2.00"
+        ],
+        "KRNL64UC": [
+          "7.53"
+        ],
+        "WEBDISP": [
+          "7.53",
+          "7.54",
+          "7.77",
+          "7.93",
+          "9.16"
+        ],
+        "XS_ADVANCED_RUNTIME": [
+          "1.00"
+        ],
+        "SAP_EXTENDED_APP_SERVICES": [
+          "1"
+        ],
+        "KERNEL": [
+          "7.53",
+          "7.54",
+          "7.77",
+          "7.93",
+          "9.16",
+          "9.18",
+          "9.20"
+        ]
+      },
+      "direct": {
+        "sapwebdisp": {
+          "kind": "kernel",
+          "releases": [
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93",
+            "9.16"
+          ]
+        }
+      },
+      "related": [
+        "hdbindexserver",
+        "hdbnameserver",
+        "hdbdaemon",
+        "hdb",
+        "icman",
+        "disp+work",
+        "xscontroller",
+        "xsuaaserver",
+        "sap_instance",
+        "hana_product"
+      ],
+      "action": "Contrastar componente y nivel de parche exacto con la nota SAP vigente; solicitar evidencia de correccion al equipo SAP. Revisar tambien paquetes HANA/XSA y componentes embebidos.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3778556"
+    },
+    {
+      "note": "3798345",
+      "cves": [
+        "CVE-2026-89103"
+      ],
+      "cvss_note": 10.0,
+      "product": "SAP Gateway",
+      "published_versions": {
+        "KRNL64NUC": [
+          "7.22",
+          "7.22EXT"
+        ],
+        "KRNL64UC": [
+          "7.22",
+          "7.22EXT",
+          "7.53",
+          "8.04"
+        ],
+        "KERNEL": [
+          "7.22",
+          "7.53",
+          "7.54",
+          "7.77",
+          "7.93",
+          "8.04",
+          "9.16",
+          "9.20",
+          "9.21"
+        ]
+      },
+      "direct": {
+        "gwrd": {
+          "kind": "kernel",
+          "releases": [
+            "7.22",
+            "7.22EXT",
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93",
+            "8.04",
+            "9.16",
+            "9.20",
+            "9.21"
+          ]
+        }
+      },
+      "related": [
+        "disp+work",
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Contrastar componente y nivel de parche exacto con la nota SAP vigente; solicitar evidencia de correccion al equipo SAP.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3798345"
+    },
+    {
+      "note": "3849308",
+      "cves": [
+        "CVE-2026-120017"
+      ],
+      "cvss_note": 10.0,
+      "product": "AS ABAP / SAML2",
+      "published_versions": {
+        "SAP_BASIS": [
+          "702",
+          "731",
+          "740",
+          "750",
+          "751",
+          "752",
+          "753",
+          "754",
+          "755",
+          "756",
+          "757",
+          "758",
+          "816",
+          "920",
+          "921",
+          "922"
+        ]
+      },
+      "direct": {},
+      "related": [
+        "disp+work",
+        "icman",
+        "gwrd",
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Solicitar SAP_BASIS, Support Package, estado de SNOTE y aplicabilidad funcional SAML2. El kernel no acredita la version SAP_BASIS.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3849308"
+    },
+    {
+      "note": "3792735",
+      "cves": [
+        "CVE-2026-76965"
+      ],
+      "cvss_note": 9.9,
+      "product": "AS ABAP",
+      "published_versions": {
+        "KRNL64NUC": [
+          "7.22",
+          "7.22EXT"
+        ],
+        "KRNL64UC": [
+          "7.22",
+          "7.22EXT",
+          "7.53"
+        ],
+        "KERNEL": [
+          "7.22",
+          "7.53",
+          "7.54",
+          "7.77",
+          "7.93",
+          "9.16"
+        ]
+      },
+      "direct": {
+        "sapftp": {
+          "kind": "kernel",
+          "releases": [
+            "7.22",
+            "7.22EXT",
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93",
+            "9.16"
+          ]
+        },
+        "sapxpg": {
+          "kind": "kernel",
+          "releases": [
+            "7.22",
+            "7.22EXT",
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93",
+            "9.16"
+          ]
+        },
+        "disp+work": {
+          "kind": "kernel",
+          "releases": [
+            "7.22",
+            "7.22EXT",
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93",
+            "9.16"
+          ]
+        }
+      },
+      "related": [
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Contrastar componente y nivel de parche exacto con la nota SAP vigente; solicitar evidencia de correccion al equipo SAP. Confirmar aplicabilidad funcional ABAP.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3792735"
+    },
+    {
+      "note": "3834842",
+      "cves": [
+        "CVE-2026-109795"
+      ],
+      "cvss_note": 9.9,
+      "product": "S4CRM",
+      "published_versions": {
+        "S4CRM": [
+          "204",
+          "205",
+          "206"
+        ],
+        "S4CEXT": [
+          "107",
+          "108",
+          "109"
+        ],
+        "BBPCRM": [
+          "713",
+          "714"
+        ]
+      },
+      "direct": {},
+      "related": [
+        "disp+work",
+        "icman",
+        "gwrd",
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Solicitar versiones y Support Packages de S4CRM/S4CEXT/BBPCRM y estado de SNOTE. Nota actualizada 08-dic-2026.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/december-2026.html",
+      "note_url": "https://me.sap.com/notes/3834842"
+    },
+    {
+      "note": "3809153",
+      "cves": [
+        "CVE-2026-109803"
+      ],
+      "cvss_note": 9.9,
+      "product": "NetWeaver Knowledge Management",
+      "published_versions": {
+        "KMC-CM": [
+          "7.50"
+        ]
+      },
+      "direct": {},
+      "related": [
+        "jstart",
+        "jcontrol",
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Solicitar version KMC-CM, Support Package y estado de correccion de XML Forms.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3809153"
+    },
+    {
+      "note": "3804858",
+      "cves": [
+        "CVE-2026-89119",
+        "CVE-2026-120014"
+      ],
+      "cvss_note": 9.6,
+      "product": "Web Dispatcher / ICM",
+      "published_versions": {
+        "WEBDISP": [
+          "7.93",
+          "9.16"
+        ],
+        "XS_ADVANCED_RUNTIME": [
+          "1.00"
+        ],
+        "KERNEL": [
+          "7.93",
+          "9.16",
+          "9.20",
+          "9.21"
+        ]
+      },
+      "direct": {
+        "sapwebdisp": {
+          "kind": "kernel",
+          "releases": [
+            "7.93",
+            "9.16"
+          ]
+        },
+        "icman": {
+          "kind": "kernel",
+          "releases": [
+            "7.93",
+            "9.16",
+            "9.20",
+            "9.21"
+          ]
+        }
+      },
+      "related": [
+        "disp+work",
+        "xscontroller",
+        "xsuaaserver",
+        "sap_instance",
+        "netweaver_product"
+      ],
+      "action": "Contrastar componente y nivel de parche exacto con la nota SAP vigente; solicitar evidencia de correccion al equipo SAP.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3804858"
+    },
+    {
+      "note": "3799117",
+      "cves": [
+        "CVE-2026-109798"
+      ],
+      "cvss_note": 9.1,
+      "product": "BusinessObjects BI / Web Intelligence",
+      "published_versions": {
+        "ENTERPRISE": [
+          "430",
+          "2025",
+          "2027"
+        ]
+      },
+      "direct": {},
+      "related": [
+        "cms",
+        "webiserver",
+        "wiqt",
+        "sap_bobj",
+        "sap_service",
+        "businessobjects_product"
+      ],
+      "action": "Solicitar release ENTERPRISE, Support Package y Patch de BI/Web Intelligence; confirmar aplicabilidad y correccion.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html",
+      "note_url": "https://me.sap.com/notes/3799117"
+    },
+    {
+      "note": "3804938",
+      "cves": [
+        "CVE-2026-120172"
+      ],
+      "cvss_note": 9.1,
+      "product": "HANA",
+      "published_versions": {
+        "HDB": [
+          "2.00"
+        ]
+      },
+      "direct": {
+        "hdbindexserver": {
+          "kind": "hana",
+          "releases": [
+            "2.00"
+          ]
+        },
+        "hdbnameserver": {
+          "kind": "hana",
+          "releases": [
+            "2.00"
+          ]
+        },
+        "hdbdaemon": {
+          "kind": "hana",
+          "releases": [
+            "2.00"
+          ]
+        },
+        "hdb": {
+          "kind": "hana",
+          "releases": [
+            "2.00"
+          ]
+        }
+      },
+      "related": [
+        "hana_product"
+      ],
+      "action": "Solicitar revision exacta HANA y evidencia de correccion del protocolo de red.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/december-2026.html",
+      "note_url": "https://me.sap.com/notes/3804938"
+    },
+    {
+      "note": "3808549",
+      "cves": [
+        "CVE-2026-120161"
+      ],
+      "cvss_note": 9.0,
+      "product": "Web Dispatcher / EPP",
+      "published_versions": {
+        "HDB": [
+          "2.00"
+        ],
+        "WEBDISP": [
+          "7.22_EXT",
+          "7.53",
+          "7.54",
+          "7.77",
+          "7.93"
+        ],
+        "XS_ADVANCED_RUNTIME": [
+          "1.00"
+        ],
+        "SAP_EXTENDED_APP_SERVICES": [
+          "1"
+        ],
+        "CONTSERV": [
+          "7.53",
+          "7.54"
+        ]
+      },
+      "direct": {
+        "sapwebdisp": {
+          "kind": "kernel",
+          "releases": [
+            "7.22EXT",
+            "7.53",
+            "7.54",
+            "7.77",
+            "7.93"
+          ]
+        }
+      },
+      "related": [
+        "hdbindexserver",
+        "hdbnameserver",
+        "hdbdaemon",
+        "hdb",
+        "xscontroller",
+        "xsuaaserver",
+        "sap_instance",
+        "hana_product"
+      ],
+      "action": "Contrastar componente y nivel de parche exacto con la nota SAP vigente; solicitar evidencia de correccion al equipo SAP. Revisar componentes EPP de HANA/XSA/CONTSERV segun la nota.",
+      "source": "https://support.sap.com/en/my-support/knowledge-base/security-notes-news/december-2026.html",
+      "note_url": "https://me.sap.com/notes/3808549"
+    }
+  ]
+}
