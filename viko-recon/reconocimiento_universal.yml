@@ -132,6 +132,17 @@
           windows_roots: "{{ (vuln_windows_roots | default(vuln_defaults_windows_roots)) }}"
           windows_excludes: "{{ (vuln_windows_excludes | default(vuln_defaults_windows_excludes)) }}"
 
+    - name: Mostrar presupuesto efectivo sin datos de acceso
+      ansible.builtin.debug:
+        msg:
+          scan_seconds: "{{ _vuln_config.scan_seconds }}"
+          task_timeout: "{{ vuln_task_timeout | default(vuln_defaults_task_timeout) | int }}"
+          windows_wrapper_seconds: "{{ (_vuln_config.scan_seconds | int) + 20 if _vuln_windows else 'no_aplica' }}"
+          checks: "{{ _vuln_config.checks }}"
+          max_files: "{{ _vuln_config.max_files }}"
+          max_archives: "{{ _vuln_config.max_archives }}"
+          max_total_hash_mb: "{{ _vuln_config.max_total_hash_mb }}"
+
     - name: Ejecutar recolector y conservar fallos como no evaluados
       block:
         - name: Cargar tareas de la plataforma
@@ -153,6 +164,9 @@
           estado: "{{ _vuln_raw.status | default('no_evaluado') }}"
           componentes: "{{ _vuln_raw.observations | default([]) | length }}"
           cobertura: "{{ _vuln_raw.coverage.file_search | default('no_evaluado') }}"
+          scan_seconds_recibidos: "{{ (_vuln_raw.coverage | default({})).get('limits', {}).get('scan_seconds', 'sin_evidencia') }}"
+          elapsed_seconds: "{{ (_vuln_raw.coverage | default({})).get('elapsed_seconds', 'sin_evidencia') }}"
+          budget_exhausted: "{{ (_vuln_raw.coverage | default({})).get('budget_exhausted', 'sin_evidencia') }}"
 
     - name: Consolidar evidencia en el entorno de ejecución
       run_once: true
@@ -195,6 +209,7 @@
                 'security_coverage': hostvars[item].vuln_security_coverage | default('desconocido'),
                 'security_coverage_source': hostvars[item].vuln_security_coverage_source | default(''),
                 'vendor_evidence': hostvars[item].vuln_vendor_evidence | default([]),
+                'scan_request': {'scan_seconds': (hostvars[item]._vuln_config | default({})).get('scan_seconds', 'sin_dato'), 'task_timeout': (hostvars[item].vuln_task_timeout | default(vuln_defaults_task_timeout) | int)},
                 'raw': hostvars[item]._vuln_raw | default({'status':'no_evaluado','reason':'No se recibió evidencia'})
               }] }}
           loop: "{{ ansible_play_hosts_all }}"
@@ -205,7 +220,7 @@
 
         - name: Escribir entrada privada para consolidación
           ansible.builtin.copy:
-            content: "{{ {'checks': (vuln_checks | default(vuln_defaults_checks)), 'hosts': _vuln_input, 'inventory_audit': _vuln_audit, 'access_records_count': _vuln_audit_access | length} | to_nice_json }}"
+            content: "{{ {'job_id': (awx_job_id | default(tower_job_id | default('local'))), 'checks': (vuln_checks | default(vuln_defaults_checks)), 'hosts': _vuln_input, 'inventory_audit': _vuln_audit, 'access_records_count': _vuln_audit_access | length} | to_nice_json }}"
             dest: "{{ _vuln_out_dir }}/entrada.json"
             mode: '0600'
           no_log: true

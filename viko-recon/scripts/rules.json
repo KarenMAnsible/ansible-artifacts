@@ -1,6 +1,6 @@
 {
   "reviewed_on": "2026-12-17",
-  "scope_note": "Reglas de los CVE enumerados, incluidos los boletines PHP de noviembre/diciembre 2026 y Struts S2-075 a S2-088. No constituye evaluación de todas las vulnerabilidades. La versión es un indicador; comprobar condición de uso, proveedor y cobertura.",
+  "scope_note": "Reglas de los CVE enumerados, incluidos los boletines PHP de noviembre/diciembre 2026 y Struts S2-075 a S2-088. No constituye evaluación de todas las vulnerabilidades. La versión es un indicador; comprobar condición de uso, proveedor y cobertura. Tomcat: 18 CVE del bloque diciembre para 9.0/10.1/11.0; Java: 13 CVE de avisos Oracle octubre/noviembre, solo coincidencias de versiones publicadas. No cubre todos los CVE ni proveedores. Avisos originales Ivonne pendientes de cotejo.",
   "rules": [
     {
       "family": "php",
@@ -1001,7 +1001,752 @@
       "reviewed_on": "2026-12-17",
       "condition": "anotaciones de método HTTP; rama 6.x requiere verificar alternativa oficial",
       "action": "Confirmar anotaciones de método HTTP; rama 6.x requiere verificar alternativa oficial. Referencia de corrección: 7.5.0 o posterior; 6.13.0 no incorpora esta corrección. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-140028",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.124",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.62",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.28",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-138046",
+      "severity": "low",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.97",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.32",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-137918",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M14",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-137599",
+      "severity": "moderate",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-137115",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M22",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-136989",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.92",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.27",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M23",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-136824",
+      "severity": "low",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-136767",
+      "severity": "low",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.89",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.24",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M20",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-136450",
+      "severity": "low",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-135902",
+      "severity": "low",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M5",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-135329",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-135281",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-135103",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.20",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-133868",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.95",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.30",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M26",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-133325",
+      "severity": "critical",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.124",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.62",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.28",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-132614",
+      "severity": "important",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-118580",
+      "severity": "low",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.0-M1",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.0-M1",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.0-M1",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "tomcat",
+      "component": "tomcat",
+      "cve": "CVE-2026-94232",
+      "severity": "moderate",
+      "tomcat_ranges": {
+        "9.0": {
+          "min": "9.0.121",
+          "max_inclusive": "9.0.124",
+          "fixed_release": "9.0.125",
+          "source": "https://tomcat.apache.org/security-9.html"
+        },
+        "10.1": {
+          "min": "10.1.58",
+          "max_inclusive": "10.1.62",
+          "fixed_release": "10.1.63",
+          "source": "https://tomcat.apache.org/security-10.html"
+        },
+        "11.0": {
+          "min": "11.0.25",
+          "max_inclusive": "11.0.29",
+          "fixed_release": "11.0.30",
+          "source": "https://tomcat.apache.org/security-11.html"
+        }
+      },
+      "source": "https://tomcat.apache.org/security.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Validar configuración y paquete exacto con proveedor; usar versión corregida soportada por aplicación. No modificar JAR de SAP automáticamente."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-91403",
+      "severity": "critical",
+      "cvss": 9.1,
+      "oracle_affected_versions": [
+        "8u511",
+        "8u511-perf",
+        "11.0.33",
+        "17.0.21",
+        "21.0.13",
+        "25.0.5",
+        "27.0.1"
+      ],
+      "source": "https://www.oracle.com/security-alerts/alert-cve-2026-91403.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114820",
+      "severity": "critical",
+      "cvss": 9.1,
+      "oracle_affected_versions": [
+        "8u511-b32",
+        "8u511-perf-b32",
+        "11.0.33.0.2",
+        "17.0.21.0.2",
+        "21.0.13.0.2",
+        "25.0.5.0.2",
+        "27.0.1.0.2"
+      ],
+      "source": "https://www.oracle.com/security-alerts/alert-cve-2026-114820.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114938",
+      "severity": "high",
+      "cvss": 8.1,
+      "oracle_affected_versions": [
+        "8u511b33-perf",
+        "17.0.21.0.3",
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-86144",
+      "severity": "high",
+      "cvss": 7.5,
+      "oracle_affected_versions": [
+        "8u511b33"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114939",
+      "severity": "high",
+      "cvss": 7.4,
+      "oracle_affected_versions": [
+        "8u511b33",
+        "8u511b33-perf",
+        "11.0.33.0.3",
+        "17.0.21.0.3",
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114940",
+      "severity": "high",
+      "cvss": 7.4,
+      "oracle_affected_versions": [
+        "8u511b33",
+        "8u511b33-perf",
+        "11.0.33.0.3",
+        "17.0.21.0.3",
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114941",
+      "severity": "high",
+      "cvss": 7.0,
+      "oracle_affected_versions": [
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114942",
+      "severity": "high",
+      "cvss": 7.0,
+      "oracle_affected_versions": [
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114943",
+      "severity": "moderate",
+      "cvss": 6.5,
+      "oracle_affected_versions": [
+        "8u511b33-perf",
+        "11.0.33.0.3",
+        "17.0.21.0.3",
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114944",
+      "severity": "moderate",
+      "cvss": 5.9,
+      "oracle_affected_versions": [
+        "8u511b33",
+        "8u511b33-perf",
+        "11.0.33.0.3",
+        "17.0.21.0.3",
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114945",
+      "severity": "moderate",
+      "cvss": 5.3,
+      "oracle_affected_versions": [
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114946",
+      "severity": "moderate",
+      "cvss": 4.8,
+      "oracle_affected_versions": [
+        "8u511b33",
+        "8u511b33-perf",
+        "11.0.33.0.3",
+        "17.0.21.0.3",
+        "21.0.13.0.3",
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
+    },
+    {
+      "family": "java",
+      "component": "java",
+      "cve": "CVE-2026-114947",
+      "severity": "low",
+      "cvss": 3.7,
+      "oracle_affected_versions": [
+        "25.0.5.0.3",
+        "27.0.1.0.3"
+      ],
+      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "reviewed_on": "2026-12-18",
+      "action": "Consultar matriz Oracle para producto, variante, build y correcciones; SAP JVM y otras distribuciones requieren su propio aviso."
     }
   ],
-  "php_reviewed_on": "2026-12-17"
+  "php_reviewed_on": "2026-12-17",
+  "tomcat_reviewed_on": "2026-12-18",
+  "java_reviewed_on": "2026-12-18"
 }

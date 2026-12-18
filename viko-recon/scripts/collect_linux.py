@@ -164,6 +164,9 @@ class Collector:
         if not os.path.isfile(path) or any(o.get('component') == 'java' and o.get('path') == path for o in self.observations):
             return
         version, vendor, source = '', '', 'binary_without_version'
+        runtime, variant = '', ''
+        hint_match = re.search(r'(?i)(?:^|/)sapjvm[_-](\d+(?:\.\d+){1,3})(?:/|$)', path)
+        hint = hint_match.group(1) if hint_match else ''
         # Only read approved keys in JDK/JRE release metadata; never run Java.
         java_home = os.path.dirname(os.path.dirname(path))
         bases = [java_home]
@@ -184,6 +187,9 @@ class Collector:
                 if re.fullmatch(r'[0-9][0-9A-Za-z._+~-]{0,79}', value):
                     version = value
                     vendor = props.get('IMPLEMENTOR', '').strip('"')[:100]
+                    runtime_value = props.get('JAVA_RUNTIME_VERSION', '').strip('"')
+                    runtime = runtime_value if re.fullmatch(r'[0-9][0-9A-Za-z._+~-]{0,79}', runtime_value) else ''
+                    variant = 'graalvm' if any('GRAALVM' in k for k in props) or 'graalvm' in path.lower() else 'sapjvm' if 'sapjvm' in path.lower() or vendor.lower().startswith('sap') else ''
                     source = 'java_release_metadata'
                     break
             except OSError:
@@ -195,7 +201,7 @@ class Collector:
                     digest = self.hash_stream(stream, path)
             except OSError:
                 self.problem(path, 'hash_no_disponible')
-        self.add('java', path, version, source, java_vendor=vendor, sha256=digest, hash_scope='java_executable_bytes')
+        self.add('java', path, version, source, java_vendor=vendor, java_runtime_version=runtime, java_variant=variant or ('sapjvm' if 'sapjvm' in path.lower() else ''), java_version_hint=hint, sha256=digest, hash_scope='java_executable_bytes')
 
     def archive(self, source, path, depth=0):
         if self.expired():
@@ -827,6 +833,34 @@ class Collector:
                                    'contents_scanned': False})
         return services, processes, trend, containers
 
+    def huawei_inventory(self, services, roots=None):
+        roots = roots if roots is not None else ['/CloudrResetPwdAgent','/CloudResetPwdAgent','/CloudResetPwdUpdateAgent',
+                                                 '/opt/CloudResetPwdAgent','/opt/CloudResetPwdUpdateAgent']
+        result = {'status':'rutas_estandar_consultadas', 'agents':[], 'services':[s for s in services if re.search(r'cloudr?reset', s['name'], re.I)]}
+        for root in roots:
+            if self.expired():
+                result['status']='parcial'; break
+            try:
+                mode = os.lstat(root).st_mode
+                if not stat.S_ISDIR(mode):
+                    result['status']='parcial'; continue
+            except FileNotFoundError:
+                continue
+            except OSError:
+                result['status']='parcial'; continue
+            rec = {'path':root, 'version':'', 'version_source':'no_confirmado'}
+            try:
+                marker = os.path.join(root,'version')
+                if stat.S_ISREG(os.lstat(marker).st_mode):
+                    with open(marker,'rb') as stream:
+                        value = stream.read(129).decode('ascii','replace').strip()
+                    if re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?',value):
+                        rec.update(version=value, version_source='agent_version_marker')
+            except OSError:
+                pass
+            result['agents'].append(rec)
+        return result
+
     def run(self):
         system = {'hostname': platform.node(), 'kernel': platform.release(), 'architecture': platform.machine(), 'ip_addresses': []}
         try:
@@ -838,11 +872,16 @@ class Collector:
         except OSError:
             pass
         services, processes, trend, containers = [], [], {}, []
+        huawei = {'status':'no_evaluado'}
+        stage = 'initial_context'
         def stop(_signum, _frame):
             raise ScanDeadline()
         previous_handler = signal.signal(signal.SIGALRM, stop)
         signal.setitimer(signal.ITIMER_REAL, max(.1, self.deadline - time.monotonic()))
         try:
+            stage = 'huawei_inventory'
+            huawei = self.huawei_inventory([])
+            stage = 'php_inventory'
             if 'php' in self.c.get('checks', []):
                 self.php()
             addresses = self.command(['ip', '-o', 'addr', 'show'], optional=True)
@@ -853,7 +892,9 @@ class Collector:
                         system['ip_addresses'].append(str(address))
                 except ValueError:
                     pass
+            stage = 'service_process_context'
             services, processes, trend, containers = self.context()
+            huawei['services'] = [s for s in services if re.search(r'cloudr?reset', s['name'], re.I)]
             if 'java' in self.c.get('checks', []):
                 java_paths = {p.get('executable') for p in processes if p.get('name') == 'java' and p.get('executable')}
                 java_path = shutil.which('java')
@@ -866,6 +907,7 @@ class Collector:
             if 'php' in self.c.get('checks', []) and self.php_inventory:
                 self.php_runtime(services, processes)
             if not self.c.get('php_inventory_only', False):
+                stage = 'file_search'
                 self.walk()
         except ScanDeadline:
             self.budget_exhausted = True
@@ -883,15 +925,15 @@ class Collector:
                 if self.budget_exhausted: families[family]['status'] = 'parcial'
             else:
                 families[family] = {'status': file_search, 'sources': ['archivos en raíces configuradas']}
-        return {'schema_version': 1, 'collector_version': '2.0-inventory', 'status': 'recolectado', 'platform': 'linux', 'system': system,
+        return {'schema_version': 1, 'collector_version': '2.1-inventory', 'status': 'recolectado', 'platform': 'linux', 'system': system,
                 'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 'observations': self.observations, 'services': services, 'processes': processes,
-                'trend_local': trend, 'containers': containers, 'php_web': getattr(self, 'php_web', {}),
+                'huawei_agent': huawei, 'trend_local': trend, 'containers': containers, 'php_web': getattr(self, 'php_web', {}),
                 'coverage': {'file_search': file_search, 'families': families,
                              'roots_requested': [] if self.c.get('php_inventory_only', False) else self.c.get('linux_roots', []), 'roots_completed': self.completed_roots,
                              'roots_absent': self.missing_roots, 'excluded': self.c.get('linux_excludes', []),
                              'files_seen': self.files, 'archives_seen': self.archives, 'hashed_bytes': self.hashed_bytes, 'errors_count': self.error_count,
-                             'errors': self.errors, 'budget_exhausted': self.budget_exhausted,
+                             'errors': self.errors, 'budget_exhausted': self.budget_exhausted, 'last_stage': stage,
                              'elapsed_seconds': round(time.monotonic() - self.started, 2),
                              'limits': self.c,
                              'limitations': ['Solo rutas configuradas; no prueba ausencia global.',

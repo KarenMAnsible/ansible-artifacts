@@ -103,7 +103,7 @@ class ReportV2Tests(unittest.TestCase):
         r = report.build_report(payload(obs))
         self.assertEqual(len(r['component_groups']), 2)
         self.assertTrue(all(g['grouping'].startswith('sin_hash') for g in r['component_groups']))
-        self.assertEqual(r['hosts'][0]['family_status']['tomcat'], 'inventario_requiere_validacion_cve')
+        self.assertEqual(r['hosts'][0]['family_status']['tomcat'], 'requiere_validacion')
         self.assertTrue(r['hosts'][0]['review_required'])
 
     def test_java_process_and_absence_no_cve_claim(self):
@@ -111,8 +111,9 @@ class ReportV2Tests(unittest.TestCase):
         r = report.build_report(payload([o], coverage='parcial'))
         self.assertEqual(r['components'][0]['observed_pids'], ['123'])
         self.assertEqual(r['hosts'][0]['family_status']['tomcat'], 'no_detectado_busqueda_parcial')
-        self.assertEqual(r['hosts'][0]['family_status']['java'], 'inventario_requiere_validacion_cve')
-        self.assertFalse(any(f.get('cve') for f in r['findings'] if f['family'] in ('java','tomcat')))
+        self.assertEqual(r['hosts'][0]['family_status']['java'], 'requiere_validacion_proveedor')
+        self.assertTrue(all(f['status'] == 'requiere_validacion_proveedor' for f in r['findings'] if f['family']=='java' and f.get('cve')))
+        self.assertFalse(any(f['status']=='potencialmente_afectado' for f in r['findings']))
         with tempfile.TemporaryDirectory() as d:
             encoded = report.write_reports(r,d)
             with zipfile.ZipFile(io.BytesIO(base64.b64decode(encoded))) as z:

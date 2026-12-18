@@ -20,6 +20,9 @@ vuln_defaults_run_php_version: true
 vuln_defaults_container_inventory: true
 vuln_defaults_follow_mounts: false
 vuln_defaults_linux_roots:
+  - /CloudrResetPwdAgent
+  - /CloudResetPwdAgent
+  - /CloudResetPwdUpdateAgent
   - /usr/sap
   - /opt/instana
   - /opt/instana-agent
@@ -58,6 +61,7 @@ vuln_defaults_windows_roots:
   - 'C:\wamp64'
   - 'C:\PHP'
   - 'C:\SAP'
+  - 'C:\CloudrResetPwdAgent'
   - 'C:\CloudResetPwdAgent'
   - 'C:\CloudResetPwdUpdateAgent'
 vuln_defaults_windows_excludes:

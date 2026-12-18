@@ -1,4 +1,6 @@
-# VIKO – Reconocimiento universal V2 (piloto)
+# VIKO – Reconocimiento universal V2 (piloto histórico)
+
+> V2.1: consultar RECONOCIMIENTO_V21.md para reglas, consolidado y workflow vigentes.
 
 Base exacta: b7114ab909077618eb1c3e3721bfef7b2947646f. No instala ni corrige software,
 no ejecuta Java ni JAR, no modifica servicios, no cambia registros Vault ni inventario.

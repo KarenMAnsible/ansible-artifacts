@@ -153,7 +153,52 @@ def package_source_evidence(observation):
     return None
 
 
+def tomcat_key(value):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-.]M(\d+))?", str(value).strip(), re.I)
+    if not m:
+        return None
+    return tuple(int(x) for x in m.groups()[:3]) + (0 if m[4] else 1, int(m[4] or 0))
+
+
+def java_key(value):
+    # Do not lose build or PERF suffix; 8u and 1.8.0_ are equivalent syntax.
+    v = str(value or '').strip().lower()
+    m = re.fullmatch(r'(?:1\.8\.0_|8u)(\d+)(?:[-+]?b?(\d+))?(-perf)?', v)
+    if m:
+        return ('8', int(m[1]), int(m[2]) if m[2] else None, bool(m[3]))
+    m = re.fullmatch(r'(?:1\.8\.0_|8u)(\d+)-perf(?:[-+]?b(\d+))?', v)
+    if m:
+        return ('8', int(m[1]), int(m[2]) if m[2] else None, True)
+    # Build suffix for modern Java does not replace the five-part update.
+    m = re.fullmatch(r'(\d+(?:\.\d+){2,4})(?:\+\d+)?', v)
+    return tuple(int(x) for x in m[1].split('.')) if m else None
+
+
+def classify_new(observation, rule):
+    if rule['family'] == 'tomcat':
+        v = tomcat_key(observation.get('version'))
+        if not v or observation.get('version_source') != 'catalina_serverinfo':
+            return 'requiere_validacion', 'Versión Tomcat sin metadato interno confiable o variante no reconocida.'
+        spec = rule['tomcat_ranges'].get('.'.join(map(str,v[:2])))
+        if not spec:
+            return 'requiere_validacion_proveedor', 'Rama no cubierta por los avisos revisados; consultar proveedor y soporte.'
+        if tomcat_key(spec['min']) <= v <= tomcat_key(spec['max_inclusive']):
+            return 'potencialmente_afectado', 'Coincide con rango Apache; configuración y corrección del proveedor no verificadas.'
+        return 'fuera_rango_version', 'Fuera del rango publicado para este CVE; no acredita corrección del producto ni exposición.'
+    vendor = str(observation.get('java_vendor','')).strip().lower()
+    owner, _ = component_owner(observation)
+    if (vendor not in ('oracle corporation','oracle') or observation.get('version_source') != 'java_release_metadata'
+            or owner in ('SAP','Huawei CloudReset','mixto_por_validar') or observation.get('java_variant') in ('graalvm','sapjvm')):
+        return 'requiere_validacion_proveedor', 'Java: matriz Oracle no transferible a SAP JVM, Huawei, OpenJDK/GraalVM u origen no confirmado.'
+    observed = java_key(observation.get('java_runtime_version') or observation.get('version'))
+    if observed and observed in [java_key(v) for v in rule['oracle_affected_versions']]:
+        return 'potencialmente_afectado', 'Coincide con versión Oracle publicada; verificar variante, build, parches y configuración.'
+    return 'requiere_validacion_proveedor', 'Oracle enumera versiones soportadas afectadas, no un rango continuo; no se declara fuera de riesgo por discrepancia.'
+
+
 def classify(observation, rule, evidence):
+    if rule['family'] in ('tomcat', 'java'):
+        return classify_new(observation, rule)
     checked = vendor_match(observation, rule, evidence)
     if checked:
         return 'corregido_segun_evidencia_proveedor', 'Declaración validada externamente para este paquete exacto: ' + checked['advisory']
@@ -210,7 +255,7 @@ def component_owner(observation):
             or any(re.fullmatch(r'sapjvm(?:[_-][0-9][a-z0-9._-]*)?', p) for p in parts)
             or (observation.get('component') == 'java' and re.match(r'^sap(?:\s|$)', str(observation.get('java_vendor', '')), re.I))):
         evidence.append(('SAP', 'ruta SAP o implementador Java SAP'))
-    if parts.intersection({'cloudresetpwdagent', 'cloudresetpwdupdateagent'}):
+    if parts.intersection({'cloudresetpwdagent', 'cloudresetpwdupdateagent', 'cloudrresetpwdagent'}):
         evidence.append(('Huawei CloudReset', 'directorio del agente Huawei'))
     if parts.intersection({'instana', 'instana-agent'}):
         evidence.append(('Instana', 'directorio Instana'))
@@ -237,7 +282,7 @@ def component_inventory(host, observations, checks):
             continue
         row = {k: host[k] for k in ('host', 'address', 'customer')}
         row.update(family=family, component=component)
-        row.update({k: o.get(k, '') for k in ('path', 'version', 'version_source', 'java_vendor', 'hash_scope', 'package', 'package_version', 'runtime_state')})
+        row.update({k: o.get(k, '') for k in ('path', 'version', 'version_source', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'hash_scope', 'package', 'package_version', 'runtime_state')})
         row['sha256'] = valid_sha256(o.get('sha256'))
         row['application_owner'], row['owner_evidence'] = component_owner(o)
         # Never combine different components, hosts or hash scopes.
@@ -289,6 +334,7 @@ def build_report(payload):
                   collection_status=raw.get('status', 'no_evaluado'),
                   collection_reason=raw.get('reason', ''), coverage=coverage,
                   diagnostics=raw.get('diagnostics', {}), collector_version=raw.get('collector_version', 'anterior / no registrada'),
+                  huawei_agent=raw.get('huawei_agent', {}), scan_request=host.get('scan_request', {}),
                   trend_local=raw.get('trend_local', {}), services=raw.get('services', []),
                   processes=raw.get('processes', []), containers=raw.get('containers', []),
                   php_web=raw.get('php_web', {}), service_coverage=raw.get('service_coverage', {}),
@@ -326,9 +372,9 @@ def build_report(payload):
                                component=o['component'], version=o.get('version', ''), path=o.get('path', ''),
                                version_source=o.get('version_source', ''), package=o.get('package', ''),
                                package_version=o.get('package_version', ''), jndi_lookup=o.get('jndi_lookup'),
-                               status=status, note=note, action=rule['action'], source=rule['source'],
+                               status=status, note=note, action=rule['action'], source=rule.get('tomcat_ranges', {}).get('.'.join(str(o.get('version','')).split('.')[:2]), {}).get('source', rule['source']),
                                runtime_exposure='no_evaluada', application_owner='por_identificar')
-                finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance', 'hash_scope')})
+                finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance', 'hash_scope', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version')})
                 finding['application_owner'], finding['owner_evidence'] = component_owner(o)
                 if finding['application_owner'] == 'SAP':
                     finding['action'] = 'Coordinar con responsable SAP; no sustituir componentes empotrados automáticamente. ' + finding['action']
@@ -365,9 +411,9 @@ def build_report(payload):
                      status='componente_informativo', note='No se atribuye automáticamente un CVE de core a este componente.',
                      action='Identificar aplicación y revisar aviso del proveedor.', source='', runtime_exposure='no_evaluada')
             f['application_owner'], f['owner_evidence'] = component_owner(o)
-            f.update({k: o.get(k, '') for k in ('sha256', 'hash_scope', 'java_vendor')})
+            f.update({k: o.get(k, '') for k in ('sha256', 'hash_scope', 'java_vendor','java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version')})
             if family in ('tomcat', 'java'):
-                f.update(status='inventario_requiere_validacion_cve', note='Inventario de versión; sin matriz CVE verificada para esta familia en este catálogo.',
+                f.update(status='inventario_requiere_validacion_cve', note='Inventario complementario; las filas CVE separadas cubren solo los avisos enumerados.',
                          action='Validar versión, variante, configuración y boletines del fabricante; no se acredita remediación.',
                          source=('https://tomcat.apache.org/security.html' if family == 'tomcat' else ''))
             if f['application_owner'] == 'SAP':
@@ -379,16 +425,7 @@ def build_report(payload):
             priority = ['potencialmente_afectado', 'backport_identificado_validacion_pendiente', 'requiere_validacion_proveedor', 'requiere_validacion',
                         'requiere_validar_migracion_upload', 'no_evaluado', 'no_detectado_busqueda_parcial',
                         'no_detectado_en_rutas_revisadas', 'no_detectado_en_fuentes_consultadas', 'fuera_rango_version', 'corregido_segun_evidencia_proveedor']
-            if family in ('tomcat', 'java'):
-                detected = any(f['family'] == family and f.get('path') for f in own)
-                scope = family_coverage(coverage, family)
-                hs['family_status'][family] = ('no_evaluado' if not available else
-                    'inventario_requiere_validacion_cve' if detected else
-                    'no_detectado_en_rutas_revisadas' if scope == 'completado_en_rutas' else
-                    'no_detectado_en_fuentes_consultadas' if scope == 'completado_en_fuentes' else
-                    'no_detectado_busqueda_parcial')
-            else:
-                hs['family_status'][family] = next((s for s in priority if s in states), 'no_evaluado' if family in host_checks else 'no_solicitado')
+            hs['family_status'][family] = next((s for s in priority if s in states), 'no_evaluado' if family in host_checks else 'no_solicitado')
         hs['observations_count'] = len(obs)
         hs['review_required'] = (any(f['status'].startswith(('potencialmente', 'requiere_', 'no_evaluado')) for f in own)
                                  or any(f['status'] == 'inventario_requiere_validacion_cve' for f in own)
@@ -398,7 +435,7 @@ def build_report(payload):
         hosts.append(hs)
     counts = dict(collections.Counter(f['status'] for f in findings if f.get('cve')))
     return enrich_php({'schema_version': 2, 'generated_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            'rules_reviewed_on': RULESET['reviewed_on'], 'checks': checks,
+            'rules_reviewed_on': RULESET['reviewed_on'], 'family_rules_reviewed_on': {'tomcat': RULESET.get('tomcat_reviewed_on'), 'java': RULESET.get('java_reviewed_on')}, 'job_id': payload.get('job_id',''), 'checks': checks,
             'inventory_audit': payload.get('inventory_audit', []), 'access_records_count': payload.get('access_records_count'), 'access_records_expected': payload.get('access_records_expected'),
             'scope_note': RULESET['scope_note'], 'summary': {'hosts': len(hosts),
                 'hosts_not_evaluated': sum(h['collection_status'] != 'recolectado' for h in hosts),
@@ -561,6 +598,8 @@ def render_text(report):
         'Generado (UTC): ' + clean(report['generated_utc']),
         'Reglas revisadas: ' + clean(report['rules_reviewed_on']),
         'Reglas PHP verificadas: ' + clean(RULESET.get('php_reviewed_on', report['rules_reviewed_on'])),
+        'Tomcat y Java: reglas revisadas 2026-12-18; cobertura acotada por producto y versión.',
+        'Job: ' + clean(report.get('job_id','sin dato')),
         'Familias solicitadas: ' + ', '.join(report['checks']),
         '', 'RESUMEN GENERAL',
         'Servidores incluidos: ' + str(summary['hosts']),
@@ -604,6 +643,12 @@ def render_text(report):
             'Versión del recolector: ' + clean(host.get('collector_version', 'anterior / no registrada')),
             'Cobertura del recorrido: ' + clean(coverage.get('file_search', 'no_evaluado')),
             'Tiempo de recolección (s): ' + clean(coverage.get('elapsed_seconds', 'sin dato')),
+            'Presupuesto solicitado (s): ' + clean(host.get('scan_request', {}).get('scan_seconds', 'sin dato')),
+            'Presupuesto recibido por recolector (s): ' + clean(coverage.get('limits', {}).get('scan_seconds', 'sin dato')),
+            'Timeout Ansible (s): ' + clean(host.get('scan_request', {}).get('task_timeout', 'sin dato')),
+            'Archivos / archivos comprimidos / bytes hash: ' + clean([coverage.get(k,'sin dato') for k in ('files_seen','archives_seen','hashed_bytes')]),
+            'Huawei CloudReset (inventario acotado): ' + clean(json.dumps(host.get('huawei_agent', {}), ensure_ascii=False)),
+            'Última etapa registrada: ' + clean(coverage.get('last_stage', 'sin dato')),
             'Presupuesto agotado: ' + ('sí' if coverage.get('budget_exhausted') else 'no / sin dato'),
             'Cobertura TrendAI declarada: ' + clean(host['security_coverage']),
             'Fuente de cobertura TrendAI: ' + clean(host['security_coverage_source']),
@@ -665,6 +710,8 @@ def render_text(report):
                 lines.append('    Producto probable: ' + clean(finding['application_owner']) + ' | ' + clean(finding.get('owner_evidence','')))
             if finding.get('sha256'):
                 lines.append('    SHA256: ' + clean(finding['sha256']))
+            for key in ('java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version'):
+                if finding.get(key): lines.append('    '+key+': '+clean(finding[key]))
             if finding.get('java_vendor'):
                 lines.append('    Implementador Java declarado: ' + clean(finding['java_vendor']))
             if finding.get('package'):
@@ -704,6 +751,8 @@ def per_server_texts(report):
         identity = host['system'].get('hostname') or host['host']
         ips = server_ips(host)
         basename = '{}_{}_{}.txt'.format(slug(identity, 48), slug(ips[0] if ips else 'IP_no_registrada', 42), stamp)
+        if re.fullmatch(r'[0-9]+', str(report.get('job_id',''))):
+            basename = basename[:-4] + '_job' + str(report['job_id']) + '.txt'
         name = 'por_servidor/' + basename
         if name in files:
             folder = hashlib.sha256((host['host'] + '\0' + host.get('address', '')).encode()).hexdigest()
@@ -767,13 +816,14 @@ def write_reports(report, out, txt_dir=''):
         row['coverage_errors'] = h['coverage'].get('errors_count', '')
         for family in ('php', 'log4j', 'struts', 'tomcat', 'java'):
             row[family] = h['family_status'].get(family, 'no_solicitado')
+        row.update(scan_requested=h.get('scan_request',{}).get('scan_seconds',''), scan_received=h['coverage'].get('limits',{}).get('scan_seconds',''), elapsed_seconds=h['coverage'].get('elapsed_seconds',''), budget_exhausted=h['coverage'].get('budget_exhausted',''))
         hosts.append(row)
     files = {
         'resultados.txt': render_text(report),
         'reporte.json': json.dumps(report, ensure_ascii=False, indent=2).encode('utf-8'),
-        'resumen.csv': csv_bytes(hosts, ['customer', 'host', 'address', 'platform', 'security_coverage', 'collection_status', 'coverage_status', 'coverage_errors', 'observations_count', 'php', 'php_result', 'php_versions', 'runtime_web', 'coverage_php', 'evidence', 'next_action', 'log4j', 'struts', 'tomcat', 'java', 'review_required']),
-        'hallazgos.csv': csv_bytes(report['findings'], ['customer', 'host', 'address', 'security_coverage', 'family', 'cve', 'severity', 'component', 'version', 'version_source', 'package', 'package_version', 'path', 'jndi_lookup', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'java_vendor', 'status', 'result', 'runtime_observed', 'runtime_web', 'coverage_php', 'evidence', 'note', 'action', 'source']),
-        'componentes.csv': csv_bytes(report.get('components', []), ['customer', 'host', 'address', 'family', 'component', 'version', 'version_source', 'java_vendor', 'package', 'package_version', 'path', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'content_group', 'runtime_state', 'observed_pids']),
+        'resumen.csv': csv_bytes(hosts, ['customer', 'host', 'address', 'platform', 'security_coverage', 'collection_status', 'coverage_status', 'coverage_errors', 'observations_count', 'php', 'php_result', 'php_versions', 'runtime_web', 'coverage_php', 'evidence', 'next_action', 'log4j', 'struts', 'tomcat', 'java', 'review_required', 'scan_requested', 'scan_received', 'elapsed_seconds', 'budget_exhausted']),
+        'hallazgos.csv': csv_bytes(report['findings'], ['customer', 'host', 'address', 'security_coverage', 'family', 'cve', 'severity', 'component', 'version', 'version_source', 'package', 'package_version', 'path', 'jndi_lookup', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'status', 'result', 'runtime_observed', 'runtime_web', 'coverage_php', 'evidence', 'note', 'action', 'source']),
+        'componentes.csv': csv_bytes(report.get('components', []), ['customer', 'host', 'address', 'family', 'component', 'version', 'version_source', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'package', 'package_version', 'path', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'content_group', 'runtime_state', 'observed_pids']),
         'componentes_unicos.csv': csv_bytes(report.get('component_groups', []), ['customer', 'host', 'address', 'family', 'component', 'versions', 'application_owner', 'owners', 'sha256', 'hash_scope', 'content_group', 'grouping', 'path_count', 'observations', 'paths']),
         'reporte.html': render_html(report),
         'cruce_inventario.csv': csv_bytes(report.get('inventory_audit', []), ['host', 'customer', 'address', 'in_aap', 'in_access_records', 'inventory_port', 'prepared_port', 'mode', 'prepared_status', 'selected_this_job', 'port_mismatch', 'audit_result', 'note'])

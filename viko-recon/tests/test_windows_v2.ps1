@@ -33,11 +33,15 @@ try {
     $null=New-Item -ItemType Directory -Path (Join-Path $temp 'bin') -Force
     $binary=Join-Path $temp 'bin\java.exe'
     [IO.File]::WriteAllBytes($binary,[byte[]]@(1,2,3,4)) # dummy file; never execute
-    [IO.File]::WriteAllText((Join-Path $temp 'release'),'JAVA_VERSION="1.8.0_311"'+[Environment]::NewLine+'IMPLEMENTOR="SAP SE"')
+    [IO.File]::WriteAllText((Join-Path $temp 'release'),'JAVA_VERSION="1.8.0_311"'+[Environment]::NewLine+'IMPLEMENTOR="SAP SE"'+[Environment]::NewLine+'JAVA_RUNTIME_VERSION="1.8.0_311-b12"')
     Inspect-Java (Get-Item -LiteralPath $binary)
     $j=$script:Observations | Where-Object {$_.component -eq 'java'} | Select-Object -First 1
+    if ($j.java_runtime_version -ne '1.8.0_311-b12') {throw 'Falló versión runtime Java'}
+    [IO.File]::WriteAllText((Join-Path $temp 'version'),'2.3.4')
+    $h=Get-HuaweiInventory @(@{name='cloudResetPwdAgent';state='Stopped'}) @($temp)
+    if ($h.agents[0].version -ne '2.3.4' -or $h.services[0].state -ne 'Stopped') {throw 'Falló marcador Huawei'}
     if ($j.version -ne '1.8.0_311' -or $j.java_vendor -ne 'SAP SE' -or $j.sha256.Length -ne 64) {throw 'Falló evidencia Java'}
 } finally {
     if (Test-Path -LiteralPath $temp) {Remove-Item -LiteralPath $temp -Recurse -Force}
 }
-'WINDOWS V2: sintaxis y fixtures Tomcat, Java, SHA256 correctos'
+'WINDOWS V2.1: sintaxis y fixtures Tomcat, Java, SHA256 correctos'

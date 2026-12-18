@@ -88,6 +88,10 @@ function Inspect-Java($File) {
     if ('java' -notin @($config.checks)) {return}
     if (@($script:Observations | Where-Object {$_.component -eq 'java' -and $_.path -eq $File.FullName}).Count -gt 0) {return}
     $version=''; $vendor=''; $source='binary_without_version'; $digest=''
+    $runtime=''; $variant=''; $hint=''; $product=''; $fileVersion=''
+    if ($File.FullName -match '(?i)(?:^|[\\/])sapjvm[_-](\d+(?:\.\d+){1,3})(?:[\\/]|$)') {$hint=$Matches[1]}
+    if ($File.FullName -match '(?i)sapjvm') {$variant='sapjvm'}
+    if ($File.FullName -match '(?i)graalvm') {$variant='graalvm'}
     try {
         $parent=$File.Directory.Parent
         $bases=@($parent.FullName)
@@ -104,12 +108,24 @@ function Inspect-Java($File) {
                 $version=$v
                 $vendor=([string]$props['IMPLEMENTOR']).Trim('"')
                 if ($vendor.Length -gt 100) {$vendor=$vendor.Substring(0,100)}
+                $rv=([string]$props['JAVA_RUNTIME_VERSION']).Trim('"')
+                if ($rv -match '^[0-9][0-9A-Za-z._+~-]{0,79}$') {$runtime=$rv}
+                if (@($props.Keys | Where-Object {$_ -match 'GRAALVM'}).Count -gt 0) {$variant='graalvm'}
                 $source='java_release_metadata'; break
             }
         }
+        try {
+            $product=([string]$File.VersionInfo.ProductVersion)
+            $fileVersion=([string]$File.VersionInfo.FileVersion)
+        } catch {Add-Problem $File.FullName 'version_info_no_legible'}
+        if ($product -notmatch '^[A-Za-z0-9 .,()_+~-]{1,120}$') {$product=''}
+        if ($fileVersion -notmatch '^[A-Za-z0-9 .,()_+~-]{1,120}$') {$fileVersion=''}
         if (-not $version) {
-            $v=[string]$File.VersionInfo.ProductVersion
+            $v=$product
             if ($v -match '^[0-9][0-9A-Za-z._+~-]{0,79}$') {$version=$v; $source='windows_product_version'}
+            elseif ($v -match '^\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*$') {
+                $version=(@($Matches[1],$Matches[2],$Matches[3],$Matches[4]) -join '.'); $source='windows_product_version'
+            }
             $vendor=[string]$File.VersionInfo.CompanyName
             if ($vendor.Length -gt 100) {$vendor=$vendor.Substring(0,100)}
         }
@@ -121,8 +137,32 @@ function Inspect-Java($File) {
     $start=$script:Observations.Count
     Add-Observation 'java' $File.FullName $version $source
     if ($script:Observations.Count -gt $start) {
-        $o=$script:Observations[$start]; $o.java_vendor=$vendor; $o.sha256=$digest; $o.hash_scope='java_executable_bytes'
+        $o=$script:Observations[$start]; $o.java_vendor=$vendor; $o.java_runtime_version=$runtime; $o.java_variant=$variant; $o.java_version_hint=$hint; $o.java_product_version=$product; $o.java_file_version=$fileVersion; $o.sha256=$digest; $o.hash_scope='java_executable_bytes'
     }
+}
+# Exact marker only; bundled Java and wrapper version are not agent version.
+function Get-HuaweiInventory($Services, $Roots=@('C:\CloudResetPwdAgent','C:\CloudResetPwdUpdateAgent','C:\CloudrResetPwdAgent')) {
+    $records=@()
+    $state='rutas_estandar_consultadas'
+    foreach ($root in $Roots) {
+        if (Test-Expired) {$state='parcial'; break}
+        try {
+            if (-not (Test-Path -LiteralPath $root -PathType Container)) {continue}
+            $dir=Get-Item -LiteralPath $root -Force
+            if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {$state='parcial'; continue}
+            $rec=@{path=$root; version=''; version_source='no_confirmado'}
+            $marker=Join-Path $root 'version'
+            if (Test-Path -LiteralPath $marker -PathType Leaf) {
+                $file=Get-Item -LiteralPath $marker -Force
+                if (-not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $file.Length -le 128) {
+                    $value=[IO.File]::ReadAllText($file.FullName).Trim()
+                    if ($value -match '^\d+\.\d+\.\d+(?:\.\d+)?$') {$rec.version=$value; $rec.version_source='agent_version_marker'}
+                }
+            }
+            $records+=@($rec)
+        } catch {$state='parcial'}
+    }
+    return @{status=$state; agents=$records; services=@($Services | Where-Object {$_.name -match 'cloudr?reset'})}
 }
 function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
     if (Test-Expired) {return}
@@ -527,7 +567,7 @@ $answer | ConvertTo-Json -Depth 12 -Compress
 }
 
 $script:Stage='runtime_initialization'
-$services=@(); $processes=@(); $containers=@(); $localAddresses=@(); $os=$null
+$huawei=@{status='no_evaluado'}; $services=@(); $processes=@(); $containers=@(); $localAddresses=@(); $os=$null
 try {
     if ($PSVersionTable.PSVersion -lt [Version]'5.1') {throw 'PowerShell 5.1 required'}
     Add-Type -AssemblyName System.IO.Compression
@@ -550,6 +590,7 @@ try {
     $script:Stage='service_inventory'
     $auxStart=$script:ErrorCount
     $services=@(Get-ServicesBounded)
+    $huawei=Get-HuaweiInventory $services
     $phpErrorsStart=$script:ErrorCount
     $script:Stage='php_web_runtime'
     $web=Get-WebRuntimeBounded
@@ -633,15 +674,16 @@ try {
     }
     $script:Stage='result_serialization'
     $result=@{
-        schema_version=1; collector_version='2.0-inventory'; status='recolectado'; platform='windows'; timestamp_utc=[DateTime]::UtcNow.ToString('o')
+        schema_version=1; collector_version='2.1-inventory'; status='recolectado'; platform='windows'; timestamp_utc=[DateTime]::UtcNow.ToString('o')
         system=@{hostname=[Environment]::MachineName; ip_addresses=$localAddresses; PRETTY_NAME=$os.Caption; VERSION_ID=$os.Version; build=$os.BuildNumber; architecture=$os.OSArchitecture}
         observations=@($script:Observations.ToArray()); services=$services; processes=$processes; containers=$containers; php_web=$web; service_coverage=$script:ServiceCoverage
+        huawei_agent=$huawei
         trend_local=@{services=@($services | Where-Object {$_.name -match 'ds_agent|trend'}); note='Evidencia local; estado de protección y cobertura requieren consola de Seguridad.'}
         coverage=@{
             file_search=$searchState; families=$families
             roots_requested=@($config.windows_roots); roots_completed=@($script:Completed.ToArray()); roots_absent=@($script:Absent.ToArray()); excluded=@($config.windows_excludes)
             files_seen=$script:FileCount; archives_seen=$script:ArchiveCount; hashed_bytes=$script:HashedBytes; fixed_drives=$script:FixedDrives; drive_discovery=$script:DriveDiscovery; errors_count=$script:ErrorCount; errors=@($script:Errors.ToArray()); budget_exhausted=$script:BudgetExhausted
-            elapsed_seconds=[Math]::Round(([DateTime]::UtcNow-$script:Started).TotalSeconds,2); limits=$config
+            last_stage='file_search'; elapsed_seconds=[Math]::Round(([DateTime]::UtcNow-$script:Started).TotalSeconds,2); limits=$config
             limitations=@('Solo rutas configuradas; no prueba ausencia global.','Contenedores: solo inventario; imágenes y contenido interno no inspeccionados.','Correlación por configuración/proceso; no demuestra petición atendida ni exposición pública.','No evalúa condiciones de explotación ni configuraciones de Struts/PHP.','Unidades fijas descubiertas si se habilita la opción; no se siguen junctions ni reparse points. Otros volúmenes necesitan raíces explícitas.')
         }
     }
@@ -651,7 +693,7 @@ try {
         $result.status='recolectado'
         $result.observations=@($script:Observations.ToArray())
         $result.system=@{hostname=[Environment]::MachineName; ip_addresses=$localAddresses}
-        $result.services=$services; $result.processes=$processes; $result.containers=$containers
+        $result.huawei_agent=$huawei; $result.services=$services; $result.processes=$processes; $result.containers=$containers
         $result.coverage=@{file_search='parcial'; limits=$config; errors_count=($script:ErrorCount+1); errors=@($script:Errors.ToArray())+@(@{location=$script:Stage; reason='collector_exception'}); roots_requested=@($config.windows_roots); roots_completed=@($script:Completed.ToArray()); roots_absent=@($script:Absent.ToArray()); budget_exhausted=$script:BudgetExhausted; fixed_drives=$script:FixedDrives; drive_discovery=$script:DriveDiscovery; hashed_bytes=$script:HashedBytes}
     }
 }
