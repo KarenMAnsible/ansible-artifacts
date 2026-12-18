@@ -6,11 +6,22 @@
   ignore_unreachable: true
   vars_files:
     - vars/defaults.yml
+  pre_tasks:
+    - name: Proteger alcance de todas las familias de reconocimiento
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ansible_limit | default('') | trim | length > 0
+          - ansible_play_hosts_all | length <= 20
+          - ansible_play_hosts_all | select('search', '(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$') | list | length == 0
+        fail_msg: 'Usar Limit explícito (máximo 20), sin AAP, BRULUART ni aliases GCP obsoletos.'
+      any_errors_fatal: true
+      tags: always
+
   tasks:
     - name: Validar alcance PHP por Limite
       vars:
         _viko_php_campaign_aliases:
-        - alibaba_viko_ecs_ansible
         - alibaba_viko_ecs_ascendum
         - alibaba_viko_ecs_farmapiel
         - alibaba_viko_josefina
@@ -44,28 +55,19 @@
         - aws_sanchez_netweaver_qas
         - aws_sanchez_producciontomcat_env
         - aws_sanchez_saprouter
-        - gcp_sin_definir_achdev
-        - gcp_sin_definir_achpro
-        - gcp_sin_definir_b1hanapro_nuevo
-        - gcp_sin_definir_degasa1
-        - gcp_sin_definir_fer_sap2
-        - gcp_sin_definir_pasvpnp0
-        - gcp_sin_definir_pasvpnq01
-        - gcp_sin_definir_rackware_1_vm
-        - gcp_sin_definir_trend
+        - gcp_alldora_achdev
+        - gcp_alldora_achpro
+        - gcp_alldora_degasa1
+        - gcp_viko_fer_sap2
+        - gcp_pass_prettl_pasvpnp0
+        - gcp_pass_prettl_pasvpnq01
+        - gcp_viko_rackware_1_vm
+        - gcp_viko_trend
         - huawei_apeotactico_huawei_fiori
         - huawei_apeotactico_huawei_s4hana_pro
         - huawei_apeotactico_huawei_s4hanadev
         - huawei_ayala_huawei_ayalapro_sybase
         - huawei_ayala_huawei_saprouter
-        - huawei_bruluart_huawei_bru_win
-        - huawei_bruluart_huawei_contpaq_new
-        - huawei_bruluart_huawei_ecs_sql
-        - huawei_bruluart_huawei_qas_dev_actualizado7_50
-        - huawei_bruluart_huawei_qas_dev_viejo
-        - huawei_bruluart_huawei_qas_dev_viejo_clon
-        - huawei_bruluart_huawei_sappro
-        - huawei_bruluart_huawei_servidor_middleware
         - huawei_cortina_huawei_cortina_clon_desarollo2026
         - huawei_cortina_huawei_cortina_cortina_1
         - huawei_cortina_huawei_cortina_cortina_oddo1
@@ -216,8 +218,7 @@
         - ansible_limit | default('') | trim | length > 0
         - '''localhost'' not in ansible_play_hosts_all'
         - ansible_play_hosts_all | length <= 20
-        - ansible_play_hosts_all | difference((_viko_php_campaign_aliases + ['huawei_bruluart_huawei_imb_qas']) if ((vuln_checks | default(vuln_defaults_checks)) | sort) in [['log4j'], ['log4j', 'php', 'struts']] else _viko_php_campaign_aliases if (vuln_checks | default(vuln_defaults_checks)) == ['php']
-          else ['huawei_viko_new_balanceador_c3', 'huawei_viko_new_pruebas_seguridad', 'gcp_sin_definir_trend', 'alibaba_viko_ecs_ansible', 'huawei_viko_new_vikowebnew'])
+          else ['huawei_viko_new_balanceador_c3', 'huawei_viko_new_pruebas_seguridad', 'gcp_viko_trend', 'huawei_viko_new_vikowebnew'])
           | length == 0
         fail_msg: 'Revise el Limite: solo alias autorizados, sin localhost y maximo 20 equipos.'
       run_once: true

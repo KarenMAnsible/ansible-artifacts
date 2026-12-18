@@ -1,112 +1,213 @@
 ---
-# Inventario de exposición CVE-2026-142748 (NemesIIS).
+# Inventario de exposición CVE-2026-142748, CVE-2026-105519 y CVE-2026-145705.
 # Sólo lectura en Windows; escribe TXT en el montaje compartido de AAP.
 # Ubicar en viko-recon/ dentro de ansible-artifacts.
-# La primera tarea carga el Vault existente desde viko-recon/tasks/vault_accesos.yml.
+# Antes de conectar se carga el Vault existente desde viko-recon/tasks/vault_accesos.yml.
 # AAP debe asociar la credencial Vault que descifra group_vars/all/vault.yml.
 # No solicita credenciales ni define Survey.
 # Evidencia: resultado en AAP y un TXT por host en /viko-reportes/TXT/.
-- name: Inventariar IIS y ASP.NET Framework para CVE-2026-142748
+- name: Inventariar IIS, ASP.NET Framework y HTTP.sys (diciembre 2026)
   hosts: windows
   gather_facts: false
   vars:
     nemesiis_txt_dir: /viko-reportes/TXT
+  ignore_unreachable: true
+  pre_tasks:
+    - name: Proteger alcance de assessment Windows
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ansible_limit | default('') | trim | length > 0
+          - ansible_play_hosts_all | length <= 20
+          - ansible_play_hosts_all | select('search', '(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$') | list | length == 0
+        fail_msg: 'Usar Limit explícito (máximo 20); excluir BRULUART y AAP.'
+      any_errors_fatal: true
+      tags: always
+
   tasks:
-    - name: Preparar acceso Windows desde el Vault existente
-      ansible.builtin.include_tasks: tasks/vault_accesos.yml
-      no_log: true
+    - name: Inicializar evidencia para cada servidor
+      ansible.builtin.set_fact:
+        _iis_evidence:
+          status: no_evaluado
+          reason: Acceso o recolección no completados
+          sello_utc: "{{ now(utc=true, fmt='%Y%m%d_%H%M%S') }}"
+          fecha_utc: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
 
-    - name: Consultar características y versiones instaladas
-      ansible.windows.win_powershell:
-        script: |
-          $Ansible.Changed = $false
-          $errores = @()
-          $features = @()
-          $featuresConsultadas = $false
-          try {
-            Import-Module ServerManager -ErrorAction Stop
-            $features = @(Get-WindowsFeature -Name Web-Server,Web-Asp-Net,Web-Asp-Net45,NET-Framework-Core -ErrorAction Stop |
-              Where-Object { $_.Installed } | Select-Object -ExpandProperty Name)
-            $featuresConsultadas = $true
-          } catch {
-            $errores += "No se pudieron consultar las características: $($_.Exception.Message)"
-          }
+    - name: Recolectar evidencia con Vault
+      block:
+        - name: Preparar acceso Windows desde el Vault existente
+          ansible.builtin.include_tasks: tasks/vault_accesos.yml
+          no_log: true
 
-          $w3svc = Get-Service -Name W3SVC -ErrorAction SilentlyContinue
-          $iis = if ($features -contains 'Web-Server') { $true } elseif ($w3svc) { $true } else { $false }
-          $aspnet = ($features -contains 'Web-Asp-Net') -or ($features -contains 'Web-Asp-Net45')
+        - name: Exigir modo Windows por contraseña
+          ansible.builtin.assert:
+            that:
+              - _viko_access.family == 'windows'
+              - _viko_access.mode == 'password'
+          no_log: true
 
-          $release = $null
-          try {
-            $release = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop).Release
-          } catch {
-            $errores += "No se pudo leer el registro de .NET 4.x: $($_.Exception.Message)"
-          }
-          $net35 = $false
-          $net35Path = 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5'
-          if (Test-Path -LiteralPath $net35Path) {
-            try {
-              $net35 = ((Get-ItemProperty -LiteralPath $net35Path -ErrorAction Stop).Install -eq 1)
-            } catch {
-              $net35 = $null
-              $errores += "No se pudo confirmar .NET 3.5: $($_.Exception.Message)"
-            }
-          }
+        - name: Consultar características y versiones instaladas
+          ansible.windows.win_powershell:
+            script: |
+              $Ansible.Changed = $false
+              $errores = @()
+              $features = @()
+              $featuresConsultadas = $false
+              try {
+                Import-Module ServerManager -ErrorAction Stop
+                $features = @(Get-WindowsFeature -Name Web-Server,Web-Asp-Net,Web-Asp-Net45,NET-Framework-Core -ErrorAction Stop |
+                  Where-Object { $_.Installed } | Select-Object -ExpandProperty Name)
+                $featuresConsultadas = $true
+              } catch {
+                $errores += "No se pudieron consultar las características: $($_.Exception.Message)"
+              }
 
-          $dlls = @()
-          foreach ($arquitectura in @('Framework', 'Framework64')) {
-            foreach ($version in @('v2.0.50727', 'v4.0.30319')) {
-              $ruta = Join-Path $env:WINDIR "Microsoft.NET\$arquitectura\$version\System.Web.dll"
-              if (Test-Path -LiteralPath $ruta) {
+              $w3svc = Get-Service -Name W3SVC -ErrorAction SilentlyContinue
+              $iisExpress = $false
+              foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+                if ($root -and (Test-Path -LiteralPath (Join-Path $root 'IIS Express\iisexpress.exe'))) { $iisExpress = $true }
+              }
+              $iis = if ($features -contains 'Web-Server') { $true } elseif ($w3svc) { $true } else { $false }
+              $aspnet = ($features -contains 'Web-Asp-Net') -or ($features -contains 'Web-Asp-Net45')
+
+              $release = $null
+              try {
+                $release = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop).Release
+              } catch {
+                $errores += "No se pudo leer el registro de .NET 4.x: $($_.Exception.Message)"
+              }
+              $net35 = $false
+              $net35Path = 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5'
+              if (Test-Path -LiteralPath $net35Path) {
                 try {
-                  $dll = Get-Item -LiteralPath $ruta -ErrorAction Stop
-                  $dlls += [pscustomobject]@{
-                    ruta = $ruta
-                    version_archivo = $dll.VersionInfo.FileVersion
-                  }
+                  $net35 = ((Get-ItemProperty -LiteralPath $net35Path -ErrorAction Stop).Install -eq 1)
                 } catch {
-                  $errores += "No se pudo consultar ${ruta}: $($_.Exception.Message)"
+                  $net35 = $null
+                  $errores += "No se pudo confirmar .NET 3.5: $($_.Exception.Message)"
                 }
               }
-            }
-          }
 
-          $sitios = @()
-          if ($iis) {
-            try {
-              Import-Module WebAdministration -ErrorAction Stop
-              $sitios = @(Get-Website -ErrorAction Stop | ForEach-Object {
-                [pscustomobject]@{ nombre = $_.Name; estado = [string]$_.State }
-              })
-            } catch {
-              $errores += "No se pudo consultar el listado de sitios IIS: $($_.Exception.Message)"
-            }
-          }
+              $dlls = @()
+              foreach ($arquitectura in @('Framework', 'Framework64')) {
+                foreach ($version in @('v2.0.50727', 'v4.0.30319')) {
+                  $ruta = Join-Path $env:WINDIR "Microsoft.NET\$arquitectura\$version\System.Web.dll"
+                  if (Test-Path -LiteralPath $ruta) {
+                    try {
+                      $dll = Get-Item -LiteralPath $ruta -ErrorAction Stop
+                      $dlls += [pscustomobject]@{
+                        ruta = $ruta
+                        version_archivo = $dll.VersionInfo.FileVersion
+                      }
+                    } catch {
+                      $errores += "No se pudo consultar ${ruta}: $($_.Exception.Message)"
+                    }
+                  }
+                }
+              }
 
-          $Ansible.Result = [ordered]@{
-            host = $env:COMPUTERNAME
-            fecha_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-            sello_utc = [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')
-            sistema = (Get-CimInstance Win32_OperatingSystem).Caption
-            iis_detectado = $iis
-            w3svc_estado = if ($w3svc) { [string]$w3svc.Status } else { 'No instalado' }
-            caracteristicas_instaladas = $features
-            aspnet_clasico_detectado_por_caracteristica = $aspnet
-            net35_instalado = $net35
-            net4_release = $release
-            system_web = $dlls
-            sitios_iis = $sitios
-            revision = if (-not $iis -and $featuresConsultadas) {
-              'IIS no detectado'
-            } elseif ($iis -and $aspnet) {
-              'Priorizar: confirmar KB de diciembre y versión corregida según SO y rama .NET'
-            } else {
-              'Revisión manual: presencia/uso de ASP.NET o características no confirmados'
-            }
-            limitaciones = @('La presencia de DLL no prueba que IIS la utilice', 'La versión debe compararse con la actualización aplicable al SO; los sitios no prueban exposición desde Internet')
-            errores = $errores
-          }
-      register: inspeccion
+              $sitios = @()
+              if ($iis) {
+                try {
+                  Import-Module WebAdministration -ErrorAction Stop
+                  $sitios = @(Get-Website -ErrorAction Stop | ForEach-Object {
+                    [pscustomobject]@{ nombre = $_.Name; estado = [string]$_.State }
+                  })
+                } catch {
+                  $errores += "No se pudo consultar el listado de sitios IIS: $($_.Exception.Message)"
+                }
+              }
+
+              $os = $null
+              $ubr = $null
+              $hotfixes = @()
+              $hotfixesOK = $false
+              $http = $null
+              $httpFile = $null
+              $pending = $null
+              try {
+                $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+                $ubr = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop).UBR
+              } catch { $errores += 'No se pudo confirmar compilación de Windows.' }
+              try {
+                $hotfixes = @(Get-HotFix -ErrorAction Stop | Select-Object -ExpandProperty HotFixID | Where-Object { $_ -match '^KB[0-9]+$' } | Sort-Object -Unique)
+                $hotfixesOK = $true
+              } catch { $errores += 'No se pudo consultar Get-HotFix.' }
+              try {
+                $http = Get-CimInstance Win32_SystemDriver -Filter "Name='HTTP'" -ErrorAction Stop
+                $driverPath = Join-Path $env:WINDIR 'System32\drivers\http.sys'
+                if (Test-Path -LiteralPath $driverPath) {
+                  $httpFile = (Get-Item -LiteralPath $driverPath -ErrorAction Stop).VersionInfo.FileVersion
+                }
+              } catch { $errores += 'No se pudo consultar controlador HTTP.sys.' }
+              try {
+                $pending = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+                  (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+              } catch { $errores += 'No se pudo consultar indicador de reinicio.' }
+
+              $Ansible.Result = [ordered]@{
+                status = 'recolectado'
+                features_consultadas = $featuresConsultadas
+                iis_express_detectado = $iisExpress
+                os_build = if ($os) { $os.BuildNumber } else { $null }
+                os_ubr = $ubr
+                product_type = if ($os) { $os.ProductType } else { $null }
+                hotfixes = $hotfixes
+                hotfixes_consultados = $hotfixesOK
+                http_driver_state = if ($http) { $http.State } else { 'no_confirmado' }
+                http_sys_file_version = $httpFile
+                reinicio_pendiente_indicado = $pending
+                host = $env:COMPUTERNAME
+                fecha_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                sello_utc = [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')
+                sistema = if ($os) { $os.Caption } else { "no confirmado" }
+                iis_detectado = if ($iis -or $featuresConsultadas) { $iis } else { $null }
+                w3svc_estado = if ($w3svc) { [string]$w3svc.Status } else { 'No instalado' }
+                caracteristicas_instaladas = $features
+                aspnet_clasico_detectado_por_caracteristica = $aspnet
+                net35_instalado = $net35
+                net4_release = $release
+                system_web = $dlls
+                sitios_iis = $sitios
+                revision = if (-not $iis -and $featuresConsultadas) {
+                  'IIS no detectado'
+                } elseif ($iis -and $aspnet) {
+                  'Priorizar: confirmar KB de diciembre y versión corregida según SO y rama .NET'
+                } else {
+                  'Revisión manual: presencia/uso de ASP.NET o características no confirmados'
+                }
+                limitaciones = @('La presencia de DLL no prueba que IIS la utilice', 'La versión debe compararse con la actualización aplicable al SO; los sitios no prueban exposición desde Internet')
+                errores = $errores
+              }
+          register: inspeccion
+
+        - name: Conservar resultado disponible por servidor
+          ansible.builtin.set_fact:
+            _iis_evidence: "{{ inspeccion.result }}"
+          when:
+            - not (inspeccion.unreachable | default(false))
+            - inspeccion.result is defined
+
+      rescue:
+        - name: Registrar error sin divulgar datos de acceso
+          ansible.builtin.set_fact:
+            _iis_failed: true
+
+    - name: Correlacionar las tres CVE en el entorno de ejecución
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/scripts/report_iis.py"
+        stdin: "{{ _iis_evidence | to_json }}"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      changed_when: false
+      register: _iis_rules
+
+    - name: Conservar resultados individuales de CVE
+      ansible.builtin.set_fact:
+        _iis_findings: "{{ _iis_rules.stdout | from_json }}"
 
     - name: Comprobar montaje compartido para los TXT
       ansible.builtin.stat:
@@ -125,32 +226,50 @@
     - name: Guardar TXT de evidencia en el servidor de Ansible
       ansible.builtin.copy:
         dest: >-
-          {{ nemesiis_txt_dir }}/NemesIIS_{{ inventory_hostname | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ ansible_host | default('sin_ip') | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ inspeccion.result.sello_utc }}.txt
+          {{ nemesiis_txt_dir }}/NemesIIS_{{ inventory_hostname | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ ansible_host | default('sin_ip') | regex_replace('[^A-Za-z0-9_.-]', '_') }}_{{ _iis_evidence.sello_utc }}_job{{ awx_job_id | default("sin_id") }}.txt
         mode: '0640'
         content: |
-          VIKO | Assessment CVE-2026-142748 (NemesIIS)
-          Fecha UTC: {{ inspeccion.result.fecha_utc }}
+          VIKO | Assessment NemesIIS / IIS / HTTP.sys
+          Fecha UTC: {{ _iis_evidence.fecha_utc }}
           Job AAP: {{ awx_job_id | default('sin_id') }}
           Alias del inventario: {{ inventory_hostname }}
           IP: {{ ansible_host | default('no disponible') }}
-          Host Windows: {{ inspeccion.result.host }}
-          Sistema: {{ inspeccion.result.sistema }}
+          Host Windows: {{ _iis_evidence.host | default('no evaluado') }}
+          Sistema: {{ _iis_evidence.sistema | default('no evaluado') }}
 
-          RESULTADO PRELIMINAR: {{ inspeccion.result.revision }}
-          IIS detectado: {{ inspeccion.result.iis_detectado }}
-          W3SVC: {{ inspeccion.result.w3svc_estado }}
-          ASP.NET clásico detectado por característica: {{ inspeccion.result.aspnet_clasico_detectado_por_caracteristica }}
-          .NET 3.5 instalado: {{ inspeccion.result.net35_instalado }}
-          .NET 4.x Release: {{ inspeccion.result.net4_release }}
+          RESULTADO PRELIMINAR: {{ _iis_evidence.revision | default('no evaluado') }}
+          IIS detectado: {{ _iis_evidence.iis_detectado | default('no evaluado') }}
+          W3SVC: {{ _iis_evidence.w3svc_estado | default('no evaluado') }}
+          ASP.NET clásico detectado por característica: {{ _iis_evidence.aspnet_clasico_detectado_por_caracteristica | default('no evaluado') }}
+          .NET 3.5 instalado: {{ _iis_evidence.net35_instalado | default('no evaluado') }}
+          .NET 4.x Release: {{ _iis_evidence.net4_release | default('no evaluado') }}
 
           Características instaladas consultadas:
-          {{ inspeccion.result.caracteristicas_instaladas | to_nice_json(indent=2) | indent(2) }}
+          {{ _iis_evidence.caracteristicas_instaladas | default([]) | to_nice_json(indent=2) | indent(2) }}
           Versiones System.Web.dll:
-          {{ inspeccion.result.system_web | to_nice_json(indent=2) | indent(2) }}
+          {{ _iis_evidence.system_web | default([]) | to_nice_json(indent=2) | indent(2) }}
           Sitios IIS:
-          {{ inspeccion.result.sitios_iis | to_nice_json(indent=2) | indent(2) }}
+          {{ _iis_evidence.sitios_iis | default([]) | to_nice_json(indent=2) | indent(2) }}
           Errores de consulta:
-          {{ inspeccion.result.errores | to_nice_json(indent=2) | indent(2) }}
+          {{ _iis_evidence.errores | default([]) | to_nice_json(indent=2) | indent(2) }}
+
+          BUILD WINDOWS: {{ _iis_evidence.os_build | default('no evaluado') }}.{{ _iis_evidence.os_ubr | default('no evaluado') }}
+          HTTP.sys: {{ _iis_evidence.http_sys_file_version | default('no evaluado') }}
+          Estado HTTP: {{ _iis_evidence.http_driver_state | default('no evaluado') }}
+          Reinicio pendiente (indicador): {{ _iis_evidence.reinicio_pendiente_indicado | default('no evaluado') }}
+          KB observados (Get-HotFix): {{ _iis_evidence.hotfixes | default([]) | join(', ') }}
+
+          RESULTADOS POR CVE:
+          {% for h in _iis_findings %}
+          {{ h.cve }} | {{ h.severity }} | {{ h.status }}
+            Componente: {{ h.component }}
+            Nota: {{ h.note }}
+            KB referencia: {{ h.kb_reference | join(', ') }}
+            KB observado: {{ h.kb_observed | join(', ') }}
+            Build referencia: {{ h.os_build_reference | default('no aplica', true) }}
+            Fuente: {{ h.source }}
+            Referencias: {{ h.references | join(', ') }}
+          {% endfor %}
 
           Nota: IIS/ASP.NET y versiones requieren contraste con la actualización
           Microsoft aplicable. Un hallazgo preliminar no confirma explotación.
@@ -159,8 +278,22 @@
         ansible_connection: local
       register: reporte_txt
 
+    - name: Guardar JSON de evidencia para consolidado
+      ansible.builtin.copy:
+        dest: "{{ reporte_txt.dest | regex_replace('[.]txt$', '.json') }}"
+        mode: '0640'
+        content: "{{ {'schema_version': 1, 'host': inventory_hostname, 'address': ansible_host | default(''), 'customer': vuln_customer | default(''), 'job_id': awx_job_id | default('sin_id'), 'observations': _iis_evidence, 'findings': _iis_findings} | to_nice_json }}"
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+
     - name: Mostrar evidencia por servidor
       ansible.builtin.debug:
         msg:
-          resultado: "{{ inspeccion.result }}"
+          resultado: "{{ _iis_findings }}"
           txt_en_aap: "{{ reporte_txt.dest }}"
+
+    - name: Avisar que un servidor quedó sin evaluación después de guardar evidencia
+      ansible.builtin.fail:
+        msg: 'Acceso o recolección no completados; consultar el TXT/JSON no_evaluado.'
+      when: _iis_evidence.status != 'recolectado'

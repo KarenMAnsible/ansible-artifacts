@@ -90,7 +90,7 @@ class Collector:
             return None
 
     def add(self, component, path, version='', source='', **extra):
-        family = 'php' if component == 'php' else 'struts' if component in ('struts2-core', 'xwork-core') else 'log4j'
+        family = 'php' if component == 'php' else 'struts' if component in ('struts2-core', 'xwork-core', 'struts2-rest-plugin', 'struts2-bean-validation-plugin', 'struts2-javatemplates-plugin') else 'log4j'
         if family not in self.c.get('checks', ['php', 'log4j', 'struts']):
             return
         if len(self.observations) >= int(self.c.get('max_observations', 2000)):
@@ -180,7 +180,7 @@ class Collector:
                         p = self.properties(data.decode('utf-8', 'replace'))
                         group, artifact = p.get('groupId'), p.get('artifactId')
                         valid = ((group == 'org.apache.logging.log4j' and artifact in ('log4j-core', 'log4j-api'))
-                                 or (group == 'org.apache.struts' and artifact == 'struts2-core')
+                                 or (group == 'org.apache.struts' and artifact in ('struts2-core', 'struts2-rest-plugin', 'struts2-bean-validation-plugin', 'struts2-javatemplates-plugin'))
                                  or (group == 'org.apache.struts.xwork' and artifact == 'xwork-core')
                                  or (group == 'log4j' and artifact == 'log4j'))
                         if valid:
@@ -190,7 +190,7 @@ class Collector:
                                      metadata_entry=name, archive_depth=depth)
                             found.add(component)
                 base = path.rsplit('!', 1)[-1].rsplit('/', 1)[-1]
-                matched = re.match(r'^(log4j-core|log4j-api|struts2-core|xwork-core|log4j)-([0-9][A-Za-z0-9._+-]*)\.jar$', base, re.I)
+                matched = re.match(r'^(log4j-core|log4j-api|struts2-core|struts2-rest-plugin|struts2-bean-validation-plugin|struts2-javatemplates-plugin|xwork-core|log4j)-([0-9][A-Za-z0-9._+-]*)\.jar$', base, re.I)
                 component = ('log4j1' if matched and matched.group(1).lower() == 'log4j' else matched.group(1).lower()) if matched else None
                 if component and component not in found:
                     version, vsource = matched.group(2), 'filename'
@@ -668,7 +668,7 @@ class Collector:
                             for line in data[:1048576].decode('utf-8', 'replace').splitlines():
                                 h = re.match(r'^\S+\s+\(([^)]+)\)', line)
                                 if h: section = h.group(1)
-                                cves = re.findall(r'CVE-2026-10961[89]', line)
+                                cves = re.findall(r'CVE-\d{4}-\d{4,8}\b', line)
                                 if cves:
                                     meta['changelog'].append({'file': path, 'section_version': section, 'cves': sorted(set(cves)),
                                                              'state': 'mencion_local_no_equivale_a_verificacion'})
@@ -681,7 +681,7 @@ class Collector:
                         meta['provider'] = next((v for v in ('Red Hat', 'SUSE', 'Remi', 'Oracle', 'Rocky', 'AlmaLinux') if v.lower() in cols[0].lower()), 'tercero_declarado')
                         meta['source_package'] = re.sub(r'[^A-Za-z0-9.+:~_-]', '', cols[1])
                     text = self.command(['rpm', '-q', '--changelog', package])
-                    meta['changelog'] = [{'cves': sorted(set(re.findall(r'CVE-2026-10961[89]', text or ''))),
+                    meta['changelog'] = [{'cves': sorted(set(re.findall(r'CVE-\d{4}-\d{4,8}\b', text or '')))[:256],
                                           'state': 'mencion_local_no_equivale_a_verificacion'}]
                 cache[package] = meta
             o['provenance'] = cache[package]
@@ -778,7 +778,7 @@ class Collector:
                 if self.budget_exhausted: families[family]['status'] = 'parcial'
             else:
                 families[family] = {'status': file_search, 'sources': ['archivos en raíces configuradas']}
-        return {'schema_version': 1, 'collector_version': '1.6.3-evidencia', 'status': 'recolectado', 'platform': 'linux', 'system': system,
+        return {'schema_version': 1, 'collector_version': '1.8-cve', 'status': 'recolectado', 'platform': 'linux', 'system': system,
                 'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 'observations': self.observations, 'services': services, 'processes': processes,
                 'trend_local': trend, 'containers': containers, 'php_web': getattr(self, 'php_web', {}),

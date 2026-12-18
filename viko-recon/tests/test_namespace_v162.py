@@ -32,5 +32,5 @@ class NamespaceTests(unittest.TestCase):
         r=report.build_report(payload)
         own=[f for f in r['findings'] if f.get('package')=='php-common']
         self.assertEqual(len(own),1);self.assertEqual(own[0]['cve'],'')
-        self.assertEqual(sum(bool(f.get('cve')) for f in r['findings']),2)
+        self.assertEqual(sum(bool(f.get('cve')) for f in r['findings']),sum(r['family']=='php' for r in report.RULESET['rules']))
 if __name__=='__main__':unittest.main()

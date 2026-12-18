@@ -13,9 +13,11 @@ class SourceEvidenceTests(unittest.TestCase):
     def test_source_patch_is_pending_not_fixed_or_unqualified_vulnerable(self):
         p={'checks':['php'],'hosts':[{'host':'fixture','raw':{'status':'recolectado','coverage':{'families':{'php':{'status':'completado_en_fuentes'}}},'observations':[self.observation()]}}]}
         r=report.build_report(p)
-        self.assertTrue(all(f['status']=='backport_identificado_validacion_pendiente' for f in r['findings']))
-        self.assertEqual(r['hosts'][0]['php_result'],'pendiente_no_evaluado')
-        self.assertEqual(report.php_visible_status(r['hosts'][0]),'PENDIENTE DE VALIDACIÓN')
+        old = [f for f in r['findings'] if f['cve'] in ('CVE-2026-109618','CVE-2026-109619')]
+        self.assertEqual(len(old),2)
+        self.assertTrue(all(f['status']=='backport_identificado_validacion_pendiente' for f in old))
+        self.assertFalse(any(f['status']=='backport_identificado_validacion_pendiente' for f in r['findings'] if f not in old))
+        self.assertEqual(r['hosts'][0]['php_result'],'afectacion_potencial')
         self.assertTrue(r['hosts'][0]['review_required'])
     def test_revision_mismatch_and_other_origin_do_not_inherit_source_patch(self):
         o=self.observation();self.assertIsNotNone(report.package_source_evidence(o))

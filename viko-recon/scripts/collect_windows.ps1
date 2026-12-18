@@ -26,7 +26,7 @@ function Test-Expired {
     return $false
 }
 function Add-Observation([string]$Component, [string]$Path, [string]$Version, [string]$Source, $Jndi=$null) {
-    $family = if ($Component -eq 'php') {'php'} elseif ($Component -in @('struts2-core','xwork-core')) {'struts'} else {'log4j'}
+    $family = if ($Component -eq 'php') {'php'} elseif ($Component -in @('struts2-core','xwork-core','struts2-rest-plugin','struts2-bean-validation-plugin','struts2-javatemplates-plugin')) {'struts'} else {'log4j'}
     if ($family -notin @($config.checks)) { return }
     if ($script:Observations.Count -ge [int]$config.max_observations) { Add-Problem $Path 'limite_componentes'; return }
     $script:Observations.Add(@{component=$Component; path=$Path; version=$Version; version_source=$Source; jndi_lookup=$Jndi})
@@ -94,7 +94,7 @@ function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
             $p=Read-Properties ([Text.Encoding]::UTF8.GetString($data))
             $artifact=$p['artifactId']; $group=$p['groupId']
             $valid=($group -eq 'org.apache.logging.log4j' -and $artifact -in @('log4j-core','log4j-api')) -or
-                   ($group -eq 'org.apache.struts' -and $artifact -eq 'struts2-core') -or
+                   ($group -eq 'org.apache.struts' -and $artifact -in @('struts2-core','struts2-rest-plugin','struts2-bean-validation-plugin','struts2-javatemplates-plugin')) -or
                    ($group -eq 'org.apache.struts.xwork' -and $artifact -eq 'xwork-core') -or
                    ($group -eq 'log4j' -and $artifact -eq 'log4j')
             if ($valid) {
@@ -105,7 +105,7 @@ function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
             }
         }
         $base=($Path -split '!')[-1] -replace '^.*[/\\]',''
-        if ($base -match '^(log4j-core|log4j-api|struts2-core|xwork-core|log4j)-(.+)\.jar$') {
+        if ($base -match '^(log4j-core|log4j-api|struts2-core|struts2-rest-plugin|struts2-bean-validation-plugin|struts2-javatemplates-plugin|xwork-core|log4j)-(.+)\.jar$') {
             $component=$Matches[1].ToLower(); $version=$Matches[2]; $source='filename'
             if ($component -eq 'log4j') {$component='log4j1'}
             if (-not $found.ContainsKey($component)) {
@@ -450,7 +450,7 @@ try {
     }
     $script:Stage='result_serialization'
     $result=@{
-        schema_version=1; collector_version='1.6.1-evidencia'; status='recolectado'; platform='windows'; timestamp_utc=[DateTime]::UtcNow.ToString('o')
+        schema_version=1; collector_version='1.8-cve'; status='recolectado'; platform='windows'; timestamp_utc=[DateTime]::UtcNow.ToString('o')
         system=@{hostname=[Environment]::MachineName; ip_addresses=$localAddresses; PRETTY_NAME=$os.Caption; VERSION_ID=$os.Version; build=$os.BuildNumber; architecture=$os.OSArchitecture}
         observations=@($script:Observations.ToArray()); services=$services; processes=$processes; containers=$containers; php_web=$web; service_coverage=$script:ServiceCoverage
         trend_local=@{services=@($services | Where-Object {$_.name -match 'ds_agent|trend'}); note='Evidencia local; estado de protección y cobertura requieren consola de Seguridad.'}

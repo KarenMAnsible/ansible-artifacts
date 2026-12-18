@@ -99,7 +99,8 @@ def official_package_match(observation, rule, system):
     Exact revisions only: no reuse of Ubuntu thresholds for PPA/third-party builds.
     Verifies package metadata against the bulletin, not memory/artifact integrity.
     """
-    if rule.get('family') != 'php' or system.get('ID') != 'ubuntu': return None
+    if (rule.get('family') != 'php' or system.get('ID') != 'ubuntu'
+            or rule.get('cve') not in ('CVE-2026-109618', 'CVE-2026-109619')): return None
     release = system.get('VERSION_ID')
     matrix = {'22.04': ('8.1', '8.1.2-1ubuntu2.28'),
               '24.04': ('8.3', '8.3.6-0ubuntu0.24.04.13'),
@@ -123,6 +124,9 @@ def official_package_match(observation, rule, system):
 
 def vendor_match(observation, rule, evidence):
     for e in evidence:
+        if (e.get('advisory', '').rstrip('/') == 'https://ubuntu.com/security/notices/USN-8948-1'
+                and rule.get('cve') not in ('CVE-2026-109618', 'CVE-2026-109619')):
+            continue
         if (e.get('component') == observation.get('component')
             and observation.get('package') and e.get('package') == observation['package']
             and e.get('installed_version') == observation.get('package_version')
@@ -161,9 +165,12 @@ def classify(observation, rule, evidence):
     if rule['family'] == 'php':
         branch = str(v[0]) + '.' + str(v[1])
         if branch in rule['branch_minimums']:
-            affected = v < version_key(rule['branch_minimums'][branch])
+            lower = rule.get('branch_lower_bounds', {}).get(branch)
+            affected = (not lower or v >= version_key(lower)) and v < version_key(rule['branch_minimums'][branch])
+        elif branch in rule.get('unaffected_branches', []):
+            affected = False
         elif v[:2] < (8, 2):
-            affected = True
+            affected = any(in_range(v, r) for r in rule['older_ranges']) if 'older_ranges' in rule else True
         else:
             return 'requiere_validacion', 'Rama PHP fuera de la matriz comprobada; consultar aviso del proveedor.'
         if affected and observation.get('version_source') == 'package_db':
@@ -174,6 +181,10 @@ def classify(observation, rule, evidence):
     affected = any(in_range(v, r) for r in rule['ranges'])
     if affected:
         return 'potencialmente_afectado', 'Versión en rango; la configuración, backports y uso efectivo requieren validación.'
+    if rule.get('bulletin') == 'S2-088' and v[0] == 6 and v >= version_key('6.13.0'):
+        return 'requiere_validacion', 'La rama 6.x no trae esta corrección en el boletín revisado; comprobar alternativa oficial.'
+    if rule.get('bulletin') and v[4] != 3:
+        return 'requiere_validacion', 'Pre-release fuera de los intervalos publicados; confirmar con el proveedor.'
     if rule['cve'] == 'CVE-2024-53677' and v >= version_key('6.4.0'):
         return 'requiere_validar_migracion_upload', 'Verificar que la aplicación migró desde el interceptor antiguo; versión sola no acredita remediación.'
     return 'fuera_rango_version', 'Fuera del rango de este CVE; no significa ausencia de otras vulnerabilidades.'
@@ -242,7 +253,7 @@ def build_report(payload):
                 finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance')})
                 if rule['family'] == 'php':
                     source_evidence = package_source_evidence(o)
-                    if source_evidence:
+                    if source_evidence and (rule['cve'] in ('CVE-2026-109618', 'CVE-2026-109619') or any(rule['cve'] in p.get('cves', []) for p in source_evidence.get('patches_listed_in_series', []))):
                         finding['vendor_source_evidence'] = source_evidence
                         patches = [p for p in source_evidence.get('patches_listed_in_series', []) if rule['cve'] in p.get('cves', [])]
                         if patches and finding['status'] != 'corregido_segun_evidencia_proveedor':
@@ -289,7 +300,7 @@ def build_report(payload):
     counts = dict(collections.Counter(f['status'] for f in findings if f.get('cve')))
     return enrich_php({'schema_version': 2, 'generated_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
             'rules_reviewed_on': RULESET['reviewed_on'], 'checks': checks,
-            'inventory_audit': payload.get('inventory_audit', []), 'access_records_count': payload.get('access_records_count'),
+            'inventory_audit': payload.get('inventory_audit', []), 'access_records_count': payload.get('access_records_count'), 'access_records_expected': payload.get('access_records_expected'),
             'scope_note': RULESET['scope_note'], 'summary': {'hosts': len(hosts),
                 'hosts_not_evaluated': sum(h['collection_status'] != 'recolectado' for h in hosts),
                 'hosts_partial': sum(h['collection_status'] == 'recolectado' and incomplete_coverage(h['coverage'], h['coverage'].get('limits', {}).get('checks', checks)) for h in hosts),
@@ -328,7 +339,7 @@ def enrich_php(report):
                 'loaded_generation': finding.get('loaded_generation', 'no_verificada'),
                 'vendor_source_evidence': finding.get('vendor_source_evidence', {})}, ensure_ascii=False, sort_keys=True)
             if finding['status'] == 'fuera_rango_version':
-                finding['action'] = 'Versión observada supera el mínimo upstream de este CVE. Verificar procedencia del artefacto y generación cargada; no se certifica un backport.'
+                finding['action'] = 'Versión observada fuera del rango numérico conocido de este CVE. Verificar procedencia del artefacto y generación cargada; no se certifica un backport.'
             if finding['result'] == 'sin_hallazgo_en_alcance_consultado':
                 finding['action'] = 'Conservar evidencia del alcance. Revisar contenedores, rutas alternativas y fuentes pendientes; no acredita ausencia global.'
         states = [f['result'] for f in own]
@@ -340,12 +351,13 @@ def enrich_php(report):
             host['php_result'] = 'pendiente_no_evaluado'
         host['next_action'] = ' | '.join(sorted({f.get('action', '') for f in own}))
         host['evidence'] = json.dumps({'php_web': web, 'service_coverage': host.get('service_coverage', {})}, ensure_ascii=False, sort_keys=True)
-        host['review_required'] = host['review_required'] or host['php_result'] == 'pendiente_no_evaluado' or host['runtime_web'] not in ('mod_php_observado', 'handler_y_worker_observados', 'sin_runtime_detectado_en_fuentes')
+        host['review_required'] = host['review_required'] or ('php' in host.get('coverage', {}).get('limits', {}).get('checks', report['checks']) and (host['php_result'] == 'pendiente_no_evaluado' or host['runtime_web'] not in ('mod_php_observado', 'handler_y_worker_observados', 'sin_runtime_detectado_en_fuentes')))
     report['summary']['hosts_requiring_review'] = sum(h['review_required'] for h in report['hosts'])
     report['summary']['php_results'] = dict(collections.Counter(h['php_result'] for h in report['hosts']))
     report['summary']['access_records_consulted'] = report.get('access_records_count')
-    report['summary']['access_records_expected'] = 201
-    report['summary']['access_record_count_matches_expected'] = report.get('access_records_count') == 201
+    expected = report.get('access_records_expected')
+    report['summary']['access_records_expected'] = expected
+    report['summary']['access_record_count_matches_expected'] = (report.get('access_records_count') == expected) if expected is not None else None
     report['summary']['inventory_audit_rows'] = len(report.get('inventory_audit', []))
     audit = report.get('inventory_audit', [])
     for row in audit:

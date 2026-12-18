@@ -1,6 +1,6 @@
 {
-  "reviewed_on": "2026-10-23",
-  "scope_note": "Reglas de los CVE enumerados; no constituyen una evaluación de todas las vulnerabilidades del producto.",
+  "reviewed_on": "2026-12-17",
+  "scope_note": "Reglas de los CVE enumerados, incluidos los boletines PHP de noviembre/diciembre 2026 y Struts S2-075 a S2-088. No constituye evaluación de todas las vulnerabilidades. La versión es un indicador; comprobar condición de uso, proveedor y cobertura.",
   "rules": [
     {
       "family": "php",
@@ -125,7 +125,883 @@
       ],
       "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/327979397/S2-067",
       "action": "Validar si usa FileUploadInterceptor antiguo. Requiere actualización compatible y migración al mecanismo Action File Upload; el número de versión por sí solo no acredita la migración."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129538",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-5j3f-64r7-f564",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "PHP-CGI",
+      "action": "Confirmar uso/configuración de PHP-CGI; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129496",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-gr4f-wgx5-jpfv",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "caché de zonas horarias",
+      "action": "Confirmar uso/configuración de caché de zonas horarias; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129289",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-qc49-hpvq-g2w6",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "PHP-FPM",
+      "action": "Confirmar uso/configuración de PHP-FPM; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129292",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-3mg3-cr28-46gc",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "estado PHP-FPM",
+      "action": "Confirmar uso/configuración de estado PHP-FPM; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129291",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-jm4m-qfqx-967m",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "PHP-FPM con epoll",
+      "action": "Confirmar uso/configuración de PHP-FPM con epoll; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio.",
+      "branch_lower_bounds": {
+        "8.2": "8.2.7"
+      },
+      "older_ranges": [
+        {
+          "min": "8.1.20",
+          "max_inclusive": "8.1.34"
+        }
+      ]
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-128090",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-68fq-fh7h-f8gr",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "firmas PHAR y OpenSSL",
+      "action": "Confirmar uso/configuración de firmas PHAR y OpenSSL; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-126714",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-fm2m-fjf5-v3cp",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "sesiones en archivos",
+      "action": "Confirmar uso/configuración de sesiones en archivos; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-115560",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-658j-r8rw-q6mx",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "serialización de sesiones",
+      "action": "Confirmar uso/configuración de serialización de sesiones; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129481",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-g3vh-838c-65v7",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "cierre de sesiones",
+      "action": "Confirmar uso/configuración de cierre de sesiones; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio.",
+      "older_ranges": [],
+      "unaffected_branches": [
+        "8.2"
+      ]
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-15353",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-q23r-hr55-xmpg",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "SOAP",
+      "action": "Confirmar uso/configuración de SOAP; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-129506",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-4646-p932-gw34",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "SOAP",
+      "action": "Confirmar uso/configuración de SOAP; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-128064",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-f6gg-rchx-xw8j",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "transporte HTTPS y FTPS",
+      "action": "Confirmar uso/configuración de transporte HTTPS y FTPS; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-127960",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.36",
+        "8.3": "8.3.37",
+        "8.4": "8.4.28",
+        "8.5": "8.5.13"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-mmf9-xm3v-hg2x",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-11",
+      "condition": "cabeceras HTTP",
+      "action": "Confirmar uso/configuración de cabeceras HTTP; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio.",
+      "branch_lower_bounds": {
+        "8.2": "8.2.28",
+        "8.3": "8.3.18",
+        "8.4": "8.4.5"
+      },
+      "older_ranges": [
+        {
+          "min": "8.1.32",
+          "max_inclusive": "8.1.34"
+        }
+      ]
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-151113",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-6mvj-rw88-vq2q",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "módulo PHP de Apache",
+      "action": "Confirmar uso/configuración de módulo PHP de Apache; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150630",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-q3c8-9r63-7m6r",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "módulo PHP de Apache",
+      "action": "Confirmar uso/configuración de módulo PHP de Apache; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2024-8928",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-626f-5vcj-8h2p",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "gestión de archivos temporales de cargas",
+      "action": "Confirmar uso/configuración de gestión de archivos temporales de cargas; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150739",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-2cjx-4p9f-p5vq",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "funciones de transiciones de zona horaria",
+      "action": "Confirmar uso/configuración de funciones de transiciones de zona horaria; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150387",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-q8fm-p8fx-h6r6",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "página de estado de PHP-FPM",
+      "action": "Confirmar uso/configuración de página de estado de PHP-FPM; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-151070",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-2pc2-jj6q-5rph",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "mysqlnd y juego de caracteres gb18030",
+      "action": "Confirmar uso/configuración de mysqlnd y juego de caracteres gb18030; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-151083",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-588p-2r25-9crr",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "mysqlnd",
+      "action": "Confirmar uso/configuración de mysqlnd; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150691",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-72xx-jh52-448m",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "OPcache con JIT",
+      "action": "Confirmar uso/configuración de OPcache con JIT; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150690",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-846w-7xwm-8x7c",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "caché compartida OPcache",
+      "action": "Confirmar uso/configuración de caché compartida OPcache; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-151112",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-jh9v-8282-q3w8",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "PDO Firebird",
+      "action": "Confirmar uso/configuración de PDO Firebird; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150728",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-8mvj-9vcm-2r68",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "gestor de sesiones en archivos",
+      "action": "Confirmar uso/configuración de gestor de sesiones en archivos; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-151055",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-m3cq-rxj5-32q9",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "SOAP y esquemas WSDL",
+      "action": "Confirmar uso/configuración de SOAP y esquemas WSDL; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-151056",
+      "severity": "moderate",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-2j6r-mvv5-p6pf",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "SOAP y grupos de esquemas WSDL",
+      "action": "Confirmar uso/configuración de SOAP y grupos de esquemas WSDL; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-128988",
+      "severity": "critical",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-8w5p-3fr7-83xp",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "funciones de escape de shell y locales multibyte",
+      "action": "Confirmar uso/configuración de funciones de escape de shell y locales multibyte; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "php",
+      "component": "php",
+      "cve": "CVE-2026-150185",
+      "severity": "high",
+      "branch_minimums": {
+        "8.2": "8.2.37",
+        "8.3": "8.3.38",
+        "8.4": "8.4.29",
+        "8.5": "8.5.14",
+        "8.6": "8.6.1"
+      },
+      "source": "https://github.com/php/php-src/security/advisories/GHSA-m3cg-vcm6-v2vc",
+      "reviewed_on": "2026-12-17",
+      "release": "2026-12-17",
+      "condition": "escape de shell en compilaciones ZTS",
+      "action": "Confirmar uso/configuración de escape de shell en compilaciones ZTS; contrastar errata y versión exacta del proveedor y runtime cargado. No se modifica el servicio."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-104711",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.0.0",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.11.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.3.0"
+        }
+      ],
+      "bulletin": "S2-075",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/446070946/S2-075",
+      "reviewed_on": "2026-12-17",
+      "condition": "mapper RESTful legado; en 7.x sólo con allowlist OGNL desactivada",
+      "action": "Confirmar mapper RESTful legado; en 7.x sólo con allowlist OGNL desactivada. Referencia de corrección: 6.12.0 o 7.4.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-104712",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.5.14",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.11.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.3.0"
+        }
+      ],
+      "bulletin": "S2-076",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/446071762/S2-076",
+      "reviewed_on": "2026-12-17",
+      "condition": "renderización BigDecimal; revisar además S2-084",
+      "action": "Confirmar renderización BigDecimal; revisar además S2-084. Referencia de corrección: 6.12.0 o 7.4.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-rest-plugin",
+      "cve": "CVE-2026-104713",
+      "severity": "high",
+      "ranges": [
+        {
+          "min": "2.1.8",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.11.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.3.0"
+        }
+      ],
+      "bulletin": "S2-077",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/451972213/S2-077",
+      "reviewed_on": "2026-12-17",
+      "condition": "uso del plugin REST",
+      "action": "Confirmar uso del plugin REST. Referencia de corrección: 6.12.0 o 7.4.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-104714",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.0.0",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.11.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.3.0"
+        }
+      ],
+      "bulletin": "S2-078",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/451972217/S2-078",
+      "reviewed_on": "2026-12-17",
+      "condition": "mensajes localizados con fecha/hora",
+      "action": "Confirmar mensajes localizados con fecha/hora. Referencia de corrección: 6.12.0 o 7.4.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133649",
+      "severity": "low",
+      "ranges": [
+        {
+          "min": "6.9.0",
+          "max_inclusive": "6.9.0"
+        }
+      ],
+      "bulletin": "S2-079",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/451972443/S2-079",
+      "reviewed_on": "2026-12-17",
+      "condition": "restricciones HTTP mediante anotaciones de clase",
+      "action": "Confirmar restricciones HTTP mediante anotaciones de clase. Referencia de corrección: 6.10.0 o posterior. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133636",
+      "severity": "low",
+      "ranges": [
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-080",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/451980093/S2-080",
+      "reviewed_on": "2026-12-17",
+      "condition": "interceptor Fetch Metadata",
+      "action": "Confirmar interceptor Fetch Metadata. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-bean-validation-plugin",
+      "cve": "CVE-2026-133637",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-081",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/451980095/S2-081",
+      "reviewed_on": "2026-12-17",
+      "condition": "plugin Bean Validation; en 7.x sólo con allowlist OGNL desactivada",
+      "action": "Confirmar plugin Bean Validation; en 7.x sólo con allowlist OGNL desactivada. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133638",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.1.2",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-082",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/451980096/S2-082",
+      "reviewed_on": "2026-12-17",
+      "condition": "interceptores Execute and Wait y Token/Token Session",
+      "action": "Confirmar interceptores Execute and Wait y Token/Token Session. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-javatemplates-plugin",
+      "cve": "CVE-2026-133639",
+      "severity": "low",
+      "ranges": [
+        {
+          "min": "2.2.1",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-083",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/462815897/S2-083",
+      "reviewed_on": "2026-12-17",
+      "condition": "uso del plugin Javatemplates",
+      "action": "Confirmar uso del plugin Javatemplates. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133640",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.5.12",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-084",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/462815908/S2-084",
+      "reviewed_on": "2026-12-17",
+      "condition": "BigDecimal en etiquetas de propiedad o formularios",
+      "action": "Confirmar BigDecimal en etiquetas de propiedad o formularios. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133641",
+      "severity": "moderate",
+      "ranges": [
+        {
+          "min": "2.5.12",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-085",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/462816077/S2-085",
+      "reviewed_on": "2026-12-17",
+      "condition": "BigDecimal en etiqueta number o mensajes localizados",
+      "action": "Confirmar BigDecimal en etiqueta number o mensajes localizados. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133642",
+      "severity": "high",
+      "ranges": [
+        {
+          "min": "2.1.2",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-086",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/462816260/S2-086",
+      "reviewed_on": "2026-12-17",
+      "condition": "controles de acceso por ruta",
+      "action": "Confirmar controles de acceso por ruta. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133643",
+      "severity": "low",
+      "ranges": [
+        {
+          "min": "2.1.8",
+          "max_inclusive": "2.3.37"
+        },
+        {
+          "min": "2.5.0",
+          "max_inclusive": "2.5.33"
+        },
+        {
+          "min": "6.0.0",
+          "max_inclusive": "6.12.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-087",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/462816273/S2-087",
+      "reviewed_on": "2026-12-17",
+      "condition": "etiqueta doubleselect con doubleMultiple",
+      "action": "Confirmar etiqueta doubleselect con doubleMultiple. Referencia de corrección: 6.13.0 o 7.5.0, según rama. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
+    },
+    {
+      "family": "struts",
+      "component": "struts2-core",
+      "cve": "CVE-2026-133644",
+      "severity": "low",
+      "ranges": [
+        {
+          "min": "6.2.0",
+          "max_inclusive": "6.13.0"
+        },
+        {
+          "min": "7.0.0",
+          "max_inclusive": "7.4.0"
+        }
+      ],
+      "bulletin": "S2-088",
+      "source": "https://cwiki.apache.org/confluence/spaces/WW/pages/462816274/S2-088",
+      "reviewed_on": "2026-12-17",
+      "condition": "anotaciones de método HTTP; rama 6.x requiere verificar alternativa oficial",
+      "action": "Confirmar anotaciones de método HTTP; rama 6.x requiere verificar alternativa oficial. Referencia de corrección: 7.5.0 o posterior; 6.13.0 no incorpora esta corrección. Coordinar con responsable de aplicación; no sustituir JAR automáticamente."
     }
   ],
-  "php_reviewed_on": "2026-10-29"
+  "php_reviewed_on": "2026-12-17"
 }

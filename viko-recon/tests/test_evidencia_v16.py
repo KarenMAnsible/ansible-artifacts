@@ -24,13 +24,16 @@ class EvidenceTests(unittest.TestCase):
         o={'component':'php','path':'/php','version':'8.2.35','version_source':'php_cli_no_ini'}
         r=report.build_report(self.base(observations=[o]))
         self.assertEqual(r['findings'][0]['status'], 'fuera_rango_version')
-        self.assertEqual(r['hosts'][0]['php_result'], 'pendiente_no_evaluado')
+        self.assertEqual(r['findings'][0]['result'], 'pendiente_no_evaluado')
+        self.assertEqual(r['hosts'][0]['php_result'], 'afectacion_potencial')
     def test_changelog_mention_alone_is_not_verified(self):
         o={'component':'php','path':'package:php7.4-fpm','version':'7.4.33','version_source':'package_db',
            'package':'php7.4-fpm','package_version':'7.4.33-custom',
            'provenance': {'provider':'tercero_declarado','changelog':[{'cves':['CVE-2026-109618']}]}}
         r=report.build_report(self.base(observations=[o]))
-        self.assertTrue(all(f['result']=='afectacion_potencial' for f in r['findings']))
+        old = [f for f in r['findings'] if f['cve'] in ('CVE-2026-109618','CVE-2026-109619')]
+        self.assertTrue(all(f['result']=='afectacion_potencial' for f in old))
+        self.assertFalse(any(f['result']=='correccion_verificada' for f in r['findings']))
     def test_ppa_does_not_inherit_ubuntu_advisory(self):
         obs={'component':'php','package':'php8.1-fpm','package_version':'8.1.2-1ubuntu2.28',
              'version':'8.1.2','version_source':'package_db', 'provenance':{'provider':'tercero_declarado','origin_hosts':['ppa.launchpadcontent.net']}}
@@ -65,12 +68,12 @@ class EvidenceTests(unittest.TestCase):
         p=self.base();p['hosts'][0]['raw']['coverage']['families']['php']['status']='parcial'
         r=report.build_report(p)
         self.assertEqual(r['hosts'][0]['php_result'],'pendiente_no_evaluado')
-    def test_csv_has_one_summary_row_and_two_cve_rows(self):
+    def test_csv_has_one_summary_row_and_catalog_cve_rows(self):
         r=report.build_report(self.base())
         with tempfile.TemporaryDirectory() as d:
             report.write_reports(r,d)
             import csv
             with open(Path(d)/'resumen.csv',encoding='utf-8-sig',newline='') as f: rows=list(csv.DictReader(f))
             self.assertEqual(len(rows),1);self.assertIn('evidence',rows[0]);self.assertIn('next_action',rows[0])
-            with open(Path(d)/'hallazgos.csv',encoding='utf-8-sig',newline='') as f: self.assertEqual(len(list(csv.DictReader(f))),2)
+            with open(Path(d)/'hallazgos.csv',encoding='utf-8-sig',newline='') as f: self.assertEqual(len(list(csv.DictReader(f))),sum(r['family']=='php' for r in report.RULESET['rules']))
 if __name__=='__main__': unittest.main()

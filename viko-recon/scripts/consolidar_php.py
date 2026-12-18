@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge v1.6 report.json files offline. Does not read inventories or Vault."""
+"""Merge current-catalog report.json files offline. Does not read inventories or Vault."""
 import argparse
 import collections
 import datetime
@@ -14,14 +14,16 @@ def merge(paths):
     for path in paths:
         data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
         if data.get('schema_version') != 2 or 'hosts' not in data or 'findings' not in data:
-            raise ValueError('Se requiere reporte.json del recolector 1.6: ' + str(path))
+            raise ValueError('Se requiere reporte.json de reconocimiento: ' + str(path))
+        if data.get('rules_reviewed_on') != report.RULESET['reviewed_on'] or 'php' not in data.get('checks', []):
+            raise ValueError('Catálogo histórico o sin PHP; no mezclar con el consolidado vigente: ' + str(path))
         for host in data['hosts']:
             alias = host['host']
             stamp = report.report_datetime(host.get('timestamp_utc')) or report.report_datetime(data.get('generated_utc'))
             previous = selected.get(alias)
             if previous is None or stamp > previous[0]:
-                selected[alias] = (stamp, host, [f for f in data['findings'] if f['host'] == alias])
-        if audit_source is None or (data.get('access_records_count') or 0) > (audit_source.get('access_records_count') or 0):
+                selected[alias] = (stamp, host, [f for f in data['findings'] if f['host'] == alias and f.get('family') == 'php'])
+        if audit_source is None or (report.report_datetime(data.get('generated_utc')) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)) > (report.report_datetime(audit_source.get('generated_utc')) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)):
             audit_source = data
     hosts = [selected[k][1] for k in sorted(selected)]
     findings = [f for k in sorted(selected) for f in selected[k][2]]
