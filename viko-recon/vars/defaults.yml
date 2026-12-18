@@ -1,6 +1,9 @@
 ---
 # Se ejecutan las familias indicadas; no use --tags para seleccionar familias.
-vuln_defaults_checks: [php, log4j, struts]
+vuln_defaults_checks: [php, log4j, struts, tomcat, java]
+vuln_defaults_windows_discover_fixed_drives: true
+vuln_defaults_hash_components: true
+vuln_defaults_max_total_hash_mb: 256
 vuln_defaults_become: false
 vuln_defaults_scan_seconds: 180
 vuln_defaults_task_timeout: 240
@@ -29,6 +32,9 @@ vuln_defaults_linux_roots:
   - /var/www
   - /var/lib/tomcat
   - /var/lib/jetty
+  - /usr/lib/jvm
+  - /usr/java
+  - /sapmnt
 vuln_defaults_linux_excludes:
   - /proc
   - /sys
@@ -57,7 +63,7 @@ vuln_defaults_windows_roots:
 vuln_defaults_windows_excludes:
   - 'C:\Windows'
   - 'C:\ProgramData\Microsoft\Windows Defender'
-# Agregue explícitamente volúmenes/rutas de aplicaciones que falten.
+# Unidades fijas se descubren automáticamente salvo opt-out. Agregue rutas adicionales explícitas.
 # En AAP estas variables deben estar en el inventario/grupo/host o en Extra vars.
 vuln_defaults_report_dir: ''
 vuln_defaults_aap_artifact_max_bytes: 700000

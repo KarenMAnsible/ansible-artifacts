@@ -198,11 +198,84 @@ def incomplete_coverage(coverage, checks):
     return any(family_coverage(coverage, family) not in ('completado_en_rutas', 'completado_en_fuentes') for family in checks)
 
 
+def component_owner(observation):
+    """Path/vendor hints, not proof of maintenance responsibility."""
+    path = str(observation.get('path', '')).replace('\\', '/').lower()
+    parts = set(p for p in re.split(r'[/!]', path) if p)
+    evidence = []
+    if (parts.intersection({'sap', 'sap businessobjects', 'sap businessobjects enterprise xi 4.0',
+                            'sap businessobjects enterprise xi 4.1', 'sap businessobjects enterprise xi 4.2',
+                            'sap businessobjects enterprise xi 4.3', 'sapmnt', 'sapjvm'})
+            or path.startswith(('/usr/sap/', '/sapmnt/'))
+            or any(re.fullmatch(r'sapjvm(?:[_-][0-9][a-z0-9._-]*)?', p) for p in parts)
+            or (observation.get('component') == 'java' and re.match(r'^sap(?:\s|$)', str(observation.get('java_vendor', '')), re.I))):
+        evidence.append(('SAP', 'ruta SAP o implementador Java SAP'))
+    if parts.intersection({'cloudresetpwdagent', 'cloudresetpwdupdateagent'}):
+        evidence.append(('Huawei CloudReset', 'directorio del agente Huawei'))
+    if parts.intersection({'instana', 'instana-agent'}):
+        evidence.append(('Instana', 'directorio Instana'))
+    if len(evidence) == 1:
+        return evidence[0][0], evidence[0][1]
+    if evidence:
+        return 'mixto_por_validar', '; '.join(e[1] for e in evidence)
+    return 'por_identificar', 'sin evidencia suficiente de aplicación propietaria'
+
+
+def valid_sha256(value):
+    return str(value).lower() if re.fullmatch(r'[0-9a-fA-F]{64}', str(value or '')) else ''
+
+
+def component_inventory(host, observations, checks):
+    """One row per observation, plus content groups only when a real hash exists."""
+    rows = []
+    group_map = {}
+    for o in observations:
+        component = o.get('component', '')
+        family = ('php' if component == 'php' else 'struts' if component.startswith('struts2-') or component == 'xwork-core'
+                  else component if component in ('tomcat', 'java') else 'log4j' if component in ('log4j-core', 'log4j-api', 'log4j1') else '')
+        if family not in checks:
+            continue
+        row = {k: host[k] for k in ('host', 'address', 'customer')}
+        row.update(family=family, component=component)
+        row.update({k: o.get(k, '') for k in ('path', 'version', 'version_source', 'java_vendor', 'hash_scope', 'package', 'package_version', 'runtime_state')})
+        row['sha256'] = valid_sha256(o.get('sha256'))
+        row['application_owner'], row['owner_evidence'] = component_owner(o)
+        # Never combine different components, hosts or hash scopes.
+        # Missing hashes are kept separate by exact path/version/source/package.
+        if row['sha256']:
+            key = (component, row['hash_scope'], row['sha256'])
+        else:
+            key = (component, '', row['path'], row['version'], row['version_source'], row['package'], row['package_version'])
+        row['content_group'] = hashlib.sha256(json.dumps([host['host'], key], ensure_ascii=True).encode()).hexdigest()[:24]
+        matches = [str(p.get('pid', '')) for p in host.get('processes', []) if p.get('executable') and
+                   str(p['executable']).replace('\\', '/') == str(row['path']).replace('\\', '/')]
+        if host.get('platform') == 'windows':
+            matches = [str(p.get('pid', '')) for p in host.get('processes', []) if p.get('executable') and
+                       str(p['executable']).replace('\\', '/').lower() == str(row['path']).replace('\\', '/').lower()]
+        row['observed_pids'] = sorted(set(matches))
+        rows.append(row)
+        group_map.setdefault(row['content_group'], []).append(row)
+    groups = []
+    for group_id, items in group_map.items():
+        first = items[0]
+        owners = sorted(set(i['application_owner'] for i in items))
+        paths = sorted(set(i['path'] for i in items if i['path']))
+        group = {k: first[k] for k in ('host', 'address', 'customer', 'family', 'component', 'sha256', 'hash_scope')}
+        group.update(content_group=group_id, paths=paths, path_count=len(paths),
+                     observations=len(items), versions=sorted(set(str(i['version']) for i in items if i['version'])),
+                     owners=owners, application_owner=owners[0] if len(owners) == 1 else 'mixto_por_validar',
+                     grouping='sha256' if first['sha256'] else 'sin_hash_no_deduplicado_por_contenido')
+        groups.append(group)
+    return rows, groups
+
+
 def build_report(payload):
     checks = payload.get('checks', ['php', 'log4j', 'struts'])
     rules = [r for r in RULESET['rules'] if r['family'] in checks]
     hosts = []
     findings = []
+    components = []
+    component_groups = []
     for host in payload.get('hosts', []):
         raw = host.get('raw', {})
         available = raw.get('status') == 'recolectado'
@@ -220,7 +293,12 @@ def build_report(payload):
                   processes=raw.get('processes', []), containers=raw.get('containers', []),
                   php_web=raw.get('php_web', {}), service_coverage=raw.get('service_coverage', {}),
                   family_status={}, timestamp_utc=raw.get('timestamp_utc', ''))
-        obs = raw.get('observations', [])
+        obs = raw.get('observations', []) if available else []
+        rows, grouped = component_inventory(hs, obs, host_checks)
+        hs['components'] = rows
+        hs['component_groups'] = grouped
+        components.extend(rows)
+        component_groups.extend(grouped)
         for rule in rules:
             if rule['family'] not in host_checks:
                 continue
@@ -250,7 +328,10 @@ def build_report(payload):
                                package_version=o.get('package_version', ''), jndi_lookup=o.get('jndi_lookup'),
                                status=status, note=note, action=rule['action'], source=rule['source'],
                                runtime_exposure='no_evaluada', application_owner='por_identificar')
-                finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance')})
+                finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance', 'hash_scope')})
+                finding['application_owner'], finding['owner_evidence'] = component_owner(o)
+                if finding['application_owner'] == 'SAP':
+                    finding['action'] = 'Coordinar con responsable SAP; no sustituir componentes empotrados automáticamente. ' + finding['action']
                 if rule['family'] == 'php':
                     source_evidence = package_source_evidence(o)
                     if source_evidence and (rule['cve'] in ('CVE-2026-109618', 'CVE-2026-109619') or any(rule['cve'] in p.get('cves', []) for p in source_evidence.get('patches_listed_in_series', []))):
@@ -273,9 +354,9 @@ def build_report(payload):
                          action='Conservar relación con los paquetes y ejecutables PHP reales.', source='', runtime_exposure='no_evaluada')
                 findings.append(f)
                 continue
-            if o.get('component') not in ('log4j-api', 'log4j1', 'xwork-core'):
+            if o.get('component') not in ('log4j-api', 'log4j1', 'xwork-core', 'tomcat', 'java'):
                 continue
-            family = 'struts' if o['component'] == 'xwork-core' else 'log4j'
+            family = 'struts' if o['component'] == 'xwork-core' else o['component'] if o['component'] in ('tomcat', 'java') else 'log4j'
             if family not in checks:
                 continue
             f = {k: hs[k] for k in ('host', 'address', 'customer', 'security_coverage')}
@@ -283,6 +364,14 @@ def build_report(payload):
                      version=o.get('version', ''), path=o.get('path', ''), version_source=o.get('version_source', ''),
                      status='componente_informativo', note='No se atribuye automáticamente un CVE de core a este componente.',
                      action='Identificar aplicación y revisar aviso del proveedor.', source='', runtime_exposure='no_evaluada')
+            f['application_owner'], f['owner_evidence'] = component_owner(o)
+            f.update({k: o.get(k, '') for k in ('sha256', 'hash_scope', 'java_vendor')})
+            if family in ('tomcat', 'java'):
+                f.update(status='inventario_requiere_validacion_cve', note='Inventario de versión; sin matriz CVE verificada para esta familia en este catálogo.',
+                         action='Validar versión, variante, configuración y boletines del fabricante; no se acredita remediación.',
+                         source=('https://tomcat.apache.org/security.html' if family == 'tomcat' else ''))
+            if f['application_owner'] == 'SAP':
+                f['action'] = 'Coordinar con responsable SAP. ' + f['action']
             findings.append(f)
         own = [f for f in findings if f['host'] == hs['host']]
         for family in checks:
@@ -290,9 +379,19 @@ def build_report(payload):
             priority = ['potencialmente_afectado', 'backport_identificado_validacion_pendiente', 'requiere_validacion_proveedor', 'requiere_validacion',
                         'requiere_validar_migracion_upload', 'no_evaluado', 'no_detectado_busqueda_parcial',
                         'no_detectado_en_rutas_revisadas', 'no_detectado_en_fuentes_consultadas', 'fuera_rango_version', 'corregido_segun_evidencia_proveedor']
-            hs['family_status'][family] = next((s for s in priority if s in states), 'no_evaluado')
+            if family in ('tomcat', 'java'):
+                detected = any(f['family'] == family and f.get('path') for f in own)
+                scope = family_coverage(coverage, family)
+                hs['family_status'][family] = ('no_evaluado' if not available else
+                    'inventario_requiere_validacion_cve' if detected else
+                    'no_detectado_en_rutas_revisadas' if scope == 'completado_en_rutas' else
+                    'no_detectado_en_fuentes_consultadas' if scope == 'completado_en_fuentes' else
+                    'no_detectado_busqueda_parcial')
+            else:
+                hs['family_status'][family] = next((s for s in priority if s in states), 'no_evaluado' if family in host_checks else 'no_solicitado')
         hs['observations_count'] = len(obs)
         hs['review_required'] = (any(f['status'].startswith(('potencialmente', 'requiere_', 'no_evaluado')) for f in own)
+                                 or any(f['status'] == 'inventario_requiere_validacion_cve' for f in own)
                                  or incomplete_coverage(coverage, host_checks)
                                  or any(c.get('runtime_web') == 'pendiente_de_correlacion' for c in coverage.get('families', {}).values())
                                  or any(c.get('running') or c.get('status') == 'no_evaluado' for c in hs['containers']))
@@ -305,8 +404,9 @@ def build_report(payload):
                 'hosts_not_evaluated': sum(h['collection_status'] != 'recolectado' for h in hosts),
                 'hosts_partial': sum(h['collection_status'] == 'recolectado' and incomplete_coverage(h['coverage'], h['coverage'].get('limits', {}).get('checks', checks)) for h in hosts),
                 'hosts_requiring_review': sum(h['review_required'] for h in hosts),
-                'cve_observation_rows': sum(bool(f.get('cve')) for f in findings), 'statuses': counts},
-            'hosts': hosts, 'findings': findings})
+                'cve_observation_rows': sum(bool(f.get('cve')) for f in findings), 'component_observations': len(components),
+                'component_groups': len(component_groups), 'component_groups_sha256': sum(bool(g['sha256']) for g in component_groups), 'statuses': counts},
+            'hosts': hosts, 'findings': findings, 'components': components, 'component_groups': component_groups})
 
 
 
@@ -413,10 +513,10 @@ def csv_bytes(rows, fields):
 
 def render_html(report):
     esc = lambda x: html.escape(str(x if x is not None else ''), quote=True)
-    headers = ['Cliente', 'Servidor', 'Familia', 'CVE', 'Componente', 'Versión', 'Estado', 'Ruta / paquete']
+    headers = ['Cliente', 'Servidor', 'Familia', 'CVE', 'Componente', 'Versión', 'Estado', 'Ruta / paquete', 'Producto probable', 'SHA256']
     rows = []
     for f in report['findings']:
-        values = [f.get(k, '') for k in ('customer', 'host', 'family', 'cve', 'component', 'version', 'status', 'path')]
+        values = [f.get(k, '') for k in ('customer', 'host', 'family', 'cve', 'component', 'version', 'status', 'path', 'application_owner', 'sha256')]
         rows.append('<tr>' + ''.join('<td>' + esc(v) + '</td>' for v in values) + '</tr>')
     cover = []
     for h in report['hosts']:
@@ -539,6 +639,16 @@ def render_text(report):
         lines.extend('  ' + clean(p.get('name', '')) + ' | PID ' + clean(p.get('pid', '')) + ' | ' + clean(p.get('executable', 'no disponible')) for p in host['processes'])
         if not host['processes']:
             lines.append('  Ninguno registrado; no acredita ausencia.')
+        if coverage.get('drive_discovery'):
+            lines.append('Descubrimiento discos fijos: ' + clean(coverage['drive_discovery']))
+            lines.append('Discos fijos accesibles: ' + clean(', '.join(coverage.get('fixed_drives', []))))
+        if host.get('component_groups'):
+            lines.append('Inventario de componentes (agrupación por SHA256 exacto cuando disponible):')
+            for group in host['component_groups']:
+                lines.append('  ' + clean(group['component']) + ' | versiones: ' + clean(', '.join(group['versions'])) +
+                             ' | producto probable: ' + clean(group['application_owner']) + ' | rutas: ' + str(group['path_count']))
+                lines.append('    SHA256: ' + clean(group['sha256'] or 'no disponible; no deduplicado por contenido'))
+                lines.extend('    ' + clean(path) for path in group['paths'])
         lines.append('Detalle de resultados:')
         for finding in report['findings']:
             if finding['host'] != host['host']:
@@ -551,6 +661,12 @@ def render_text(report):
             if finding.get('path'):
                 lines += ['    Ruta / archivo: ' + clean(finding['path']),
                           '    Fuente de versión: ' + clean(finding.get('version_source', ''))]
+            if finding.get('application_owner'):
+                lines.append('    Producto probable: ' + clean(finding['application_owner']) + ' | ' + clean(finding.get('owner_evidence','')))
+            if finding.get('sha256'):
+                lines.append('    SHA256: ' + clean(finding['sha256']))
+            if finding.get('java_vendor'):
+                lines.append('    Implementador Java declarado: ' + clean(finding['java_vendor']))
             if finding.get('package'):
                 lines.append('    Paquete: ' + clean(finding['package']) + ' | versión instalada: ' + clean(finding.get('package_version', '')))
             if finding.get('jndi_lookup') is not None:
@@ -649,14 +765,16 @@ def write_reports(report, out, txt_dir=''):
         row = dict(h)
         row['coverage_status'] = h['coverage'].get('file_search', 'no_evaluado')
         row['coverage_errors'] = h['coverage'].get('errors_count', '')
-        for family in ('php', 'log4j', 'struts'):
+        for family in ('php', 'log4j', 'struts', 'tomcat', 'java'):
             row[family] = h['family_status'].get(family, 'no_solicitado')
         hosts.append(row)
     files = {
         'resultados.txt': render_text(report),
         'reporte.json': json.dumps(report, ensure_ascii=False, indent=2).encode('utf-8'),
-        'resumen.csv': csv_bytes(hosts, ['customer', 'host', 'address', 'platform', 'security_coverage', 'collection_status', 'coverage_status', 'coverage_errors', 'observations_count', 'php', 'php_result', 'php_versions', 'runtime_web', 'coverage_php', 'evidence', 'next_action', 'log4j', 'struts', 'review_required']),
-        'hallazgos.csv': csv_bytes(report['findings'], ['customer', 'host', 'address', 'security_coverage', 'family', 'cve', 'severity', 'component', 'version', 'version_source', 'package', 'package_version', 'path', 'jndi_lookup', 'status', 'result', 'runtime_observed', 'runtime_web', 'coverage_php', 'evidence', 'note', 'action', 'source']),
+        'resumen.csv': csv_bytes(hosts, ['customer', 'host', 'address', 'platform', 'security_coverage', 'collection_status', 'coverage_status', 'coverage_errors', 'observations_count', 'php', 'php_result', 'php_versions', 'runtime_web', 'coverage_php', 'evidence', 'next_action', 'log4j', 'struts', 'tomcat', 'java', 'review_required']),
+        'hallazgos.csv': csv_bytes(report['findings'], ['customer', 'host', 'address', 'security_coverage', 'family', 'cve', 'severity', 'component', 'version', 'version_source', 'package', 'package_version', 'path', 'jndi_lookup', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'java_vendor', 'status', 'result', 'runtime_observed', 'runtime_web', 'coverage_php', 'evidence', 'note', 'action', 'source']),
+        'componentes.csv': csv_bytes(report.get('components', []), ['customer', 'host', 'address', 'family', 'component', 'version', 'version_source', 'java_vendor', 'package', 'package_version', 'path', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'content_group', 'runtime_state', 'observed_pids']),
+        'componentes_unicos.csv': csv_bytes(report.get('component_groups', []), ['customer', 'host', 'address', 'family', 'component', 'versions', 'application_owner', 'owners', 'sha256', 'hash_scope', 'content_group', 'grouping', 'path_count', 'observations', 'paths']),
         'reporte.html': render_html(report),
         'cruce_inventario.csv': csv_bytes(report.get('inventory_audit', []), ['host', 'customer', 'address', 'in_aap', 'in_access_records', 'inventory_port', 'prepared_port', 'mode', 'prepared_status', 'selected_this_job', 'port_mismatch', 'audit_result', 'note'])
     }
@@ -707,6 +825,12 @@ def main():
                 if i.file_size > 100 * 1024 * 1024:
                     p.error('Archivo descomprimido excede límite')
                 (out / name).write_bytes(z.read(i))
+            for name in ('componentes.csv', 'componentes_unicos.csv'):
+                if name in z.namelist():
+                    info = z.getinfo(name)
+                    if info.file_size > 100 * 1024 * 1024:
+                        p.error('Inventario de componentes excede límite')
+                    (out / name).write_bytes(z.read(info))
             if 'cruce_inventario.csv' in z.namelist():
                 info = z.getinfo('cruce_inventario.csv')
                 if info.file_size > 100 * 1024 * 1024: p.error('Cruce excede límite')

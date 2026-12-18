@@ -25,11 +25,51 @@
       tags: always
 
   tasks:
-    # VIKO_VAULT_ACCESOS_V1
-    - name: Preparar acceso desde Vault cuando se solicita
-      ansible.builtin.include_tasks: tasks/vault_accesos.yml
-      when: vuln_use_vault | default(false) | bool
+    # VIKO_VAULT_ACCESOS_V2: mode explicit activates Vault for both PASS and KEY.
+    # Legacy callers without vuln_access_mode keep their previous behavior.
+    - name: Validar modo de acceso y separación de credenciales del Job
+      ansible.builtin.assert:
+        that:
+          - vuln_access_mode in ['auto', 'password', 'key']
+          - vuln_use_vault | default(true) | bool
+          - >-
+            ((1 if inventory_hostname in groups.get('assessment_linux_key', []) else 0) +
+             (1 if inventory_hostname in groups.get('assessment_linux_password', []) else 0) +
+             (1 if inventory_hostname in groups.get('assessment_windows_password', []) else 0)) == 1
+          - >-
+            ((ansible_play_hosts_all | intersect(groups.get('assessment_linux_key', [])) | length == 0)
+             or (ansible_play_hosts_all | difference(groups.get('assessment_linux_key', [])) | length == 0))
+          - >-
+            vuln_access_mode != 'key' or
+            (ansible_play_hosts_all | difference(groups.get('assessment_linux_key', [])) | length == 0)
+          - >-
+            vuln_access_mode != 'password' or
+            (ansible_play_hosts_all | intersect(groups.get('assessment_linux_key', [])) | length == 0)
+        fail_msg: 'Modo incompatible. Usar un Job password o un lote Linux key con una sola credencial Machine compatible. Vault requerido.'
+      when: vuln_access_mode is defined
+      any_errors_fatal: true
       tags: always
+
+    - name: Resolver autenticación antes de cualquier conexión remota
+      any_errors_fatal: true
+      tags: always
+      block:
+        - name: Preparar acceso desde Vault cuando se solicita
+          ansible.builtin.include_tasks: tasks/vault_accesos.yml
+          when: vuln_access_mode is defined or (vuln_use_vault | default(false) | bool)
+          tags: always
+
+        - name: Confirmar que la clasificación del Vault coincide con el inventario
+          ansible.builtin.assert:
+            that:
+              - _viko_access.mode == ('key' if inventory_hostname in groups.get('assessment_linux_key', []) else 'password')
+              - _viko_access.family == ('windows' if inventory_hostname in groups.get('assessment_windows_password', []) else 'linux')
+              - vuln_access_mode == 'auto' or _viko_access.mode == vuln_access_mode
+            fail_msg: 'Acceso Vault e inventario incompatibles; no se realizará conexión.'
+          when: vuln_access_mode is defined
+          no_log: true
+          any_errors_fatal: true
+          tags: always
 
     - name: Validar selección de familias
       ansible.builtin.assert:
@@ -38,10 +78,10 @@
           - (vuln_checks | default(vuln_defaults_checks)) is not string
           - (vuln_checks | default(vuln_defaults_checks)) is not mapping
           - (vuln_checks | default(vuln_defaults_checks)) | length > 0
-          - (vuln_checks | default(vuln_defaults_checks)) | difference(['php', 'log4j', 'struts']) | length == 0
+          - (vuln_checks | default(vuln_defaults_checks)) | difference(['php', 'log4j', 'struts', 'tomcat', 'java']) | length == 0
           - not ansible_check_mode
           - not (vuln_php_inventory_only | default(false) | bool) or (vuln_checks | default(vuln_defaults_checks)) == ['php']
-        fail_msg: 'Use (vuln_checks | default(vuln_defaults_checks)): [php, log4j, struts]. Ejecute normalmente: --check no realiza este reconocimiento.'
+        fail_msg: 'Use (vuln_checks | default(vuln_defaults_checks)): [php, log4j, struts, tomcat, java]. Ejecute normalmente: --check no realiza este reconocimiento.'
       run_once: true
 
     - name: Validar límites de cada servidor
@@ -57,6 +97,8 @@
           - (vuln_max_total_nested_mb | default(vuln_defaults_max_total_nested_mb) | int) >= 1
           - (vuln_archive_depth | default(vuln_defaults_archive_depth) | int) >= 0
           - (vuln_archive_depth | default(vuln_defaults_archive_depth) | int) <= 5
+          - (vuln_max_total_hash_mb | default(vuln_defaults_max_total_hash_mb) | int) >= 1
+          - (vuln_max_total_hash_mb | default(vuln_defaults_max_total_hash_mb) | int) <= 1024
         fail_msg: 'Límites inválidos: task_timeout debe superar scan_seconds al menos 40 segundos.'
 
     - name: Inicializar resultado y plataforma según conexión del inventario
@@ -84,6 +126,9 @@
           follow_mounts: "{{ (vuln_follow_mounts | default(vuln_defaults_follow_mounts)) | bool }}"
           linux_roots: "{{ (vuln_linux_roots | default(vuln_defaults_linux_roots)) }}"
           linux_excludes: "{{ (vuln_linux_excludes | default(vuln_defaults_linux_excludes)) }}"
+          hash_components: "{{ vuln_hash_components | default(vuln_defaults_hash_components) | bool }}"
+          max_total_hash_mb: "{{ vuln_max_total_hash_mb | default(vuln_defaults_max_total_hash_mb) | int }}"
+          windows_discover_fixed_drives: "{{ vuln_windows_discover_fixed_drives | default(vuln_defaults_windows_discover_fixed_drives) | bool }}"
           windows_roots: "{{ (vuln_windows_roots | default(vuln_defaults_windows_roots)) }}"
           windows_excludes: "{{ (vuln_windows_excludes | default(vuln_defaults_windows_excludes)) }}"
 

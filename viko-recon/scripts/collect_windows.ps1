@@ -10,6 +10,9 @@ $script:ErrorCount = 0
 $script:FileCount = 0
 $script:ArchiveCount = 0
 $script:NestedBytes = 0L
+$script:HashedBytes = 0L
+$script:FixedDrives = @()
+$script:DriveDiscovery = 'no_solicitado'
 $script:Log4jOnly = (@($config.checks).Count -eq 1 -and 'log4j' -in @($config.checks))
 $script:DeferredZip = New-Object 'System.Collections.Generic.List[object]'
 $script:BudgetExhausted = $false
@@ -26,7 +29,7 @@ function Test-Expired {
     return $false
 }
 function Add-Observation([string]$Component, [string]$Path, [string]$Version, [string]$Source, $Jndi=$null) {
-    $family = if ($Component -eq 'php') {'php'} elseif ($Component -in @('struts2-core','xwork-core','struts2-rest-plugin','struts2-bean-validation-plugin','struts2-javatemplates-plugin')) {'struts'} else {'log4j'}
+    $family = if ($Component -eq 'php') {'php'} elseif ($Component -in @('struts2-core','xwork-core','struts2-rest-plugin','struts2-bean-validation-plugin','struts2-javatemplates-plugin')) {'struts'} elseif ($Component -in @('tomcat','java')) {$Component} else {'log4j'}
     if ($family -notin @($config.checks)) { return }
     if ($script:Observations.Count -ge [int]$config.max_observations) { Add-Problem $Path 'limite_componentes'; return }
     $script:Observations.Add(@{component=$Component; path=$Path; version=$Version; version_source=$Source; jndi_lookup=$Jndi})
@@ -57,6 +60,70 @@ function Read-Properties([string]$Text) {
     }
     return $result
 }
+function Get-StreamHash($Stream,[string]$Path) {
+    if (-not $config.hash_components) {return ''}
+    $original=$Stream.Position
+    $sha=$null
+    try {
+        $limit=[long]$config.max_total_hash_mb * 1048576
+        if (($script:HashedBytes+$Stream.Length) -gt $limit) {Add-Problem $Path 'presupuesto_hash_agotado'; return ''}
+        $sha=[Security.Cryptography.SHA256]::Create()
+        [void]$Stream.Seek(0,[IO.SeekOrigin]::Begin)
+        $buffer=New-Object byte[] 65536
+        while (($count=$Stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+            $script:HashedBytes+=$count
+            if (Test-Expired) {return ''}
+            if ($script:HashedBytes -gt $limit) {Add-Problem $Path 'presupuesto_hash_agotado'; return ''}
+            [void]$sha.TransformBlock($buffer,0,$count,$buffer,0)
+        }
+        [void]$sha.TransformFinalBlock($buffer,0,0)
+        return ([BitConverter]::ToString($sha.Hash).Replace('-','').ToLowerInvariant())
+    } catch {Add-Problem $Path 'hash_no_disponible'; return ''}
+    finally {
+        if ($sha) {$sha.Dispose()}
+        [void]$Stream.Seek($original,[IO.SeekOrigin]::Begin)
+    }
+}
+function Inspect-Java($File) {
+    if ('java' -notin @($config.checks)) {return}
+    if (@($script:Observations | Where-Object {$_.component -eq 'java' -and $_.path -eq $File.FullName}).Count -gt 0) {return}
+    $version=''; $vendor=''; $source='binary_without_version'; $digest=''
+    try {
+        $parent=$File.Directory.Parent
+        $bases=@($parent.FullName)
+        if ($parent.Name -ieq 'jre' -and $parent.Parent) {$bases+=@($parent.Parent.FullName)}
+        foreach ($base in $bases) {
+            $release=Join-Path $base 'release'
+            if (-not (Test-Path -LiteralPath $release -PathType Leaf)) {continue}
+            $meta=Get-Item -LiteralPath $release -Force
+            if (($meta.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $meta.Length -gt 65536) {Add-Problem $release 'metadata_java_no_inspeccionada'; continue}
+            $data=[IO.File]::ReadAllText($meta.FullName)
+            $props=Read-Properties $data
+            $v=([string]$props['JAVA_VERSION']).Trim('"')
+            if ($v -match '^[0-9][0-9A-Za-z._+~-]{0,79}$') {
+                $version=$v
+                $vendor=([string]$props['IMPLEMENTOR']).Trim('"')
+                if ($vendor.Length -gt 100) {$vendor=$vendor.Substring(0,100)}
+                $source='java_release_metadata'; break
+            }
+        }
+        if (-not $version) {
+            $v=[string]$File.VersionInfo.ProductVersion
+            if ($v -match '^[0-9][0-9A-Za-z._+~-]{0,79}$') {$version=$v; $source='windows_product_version'}
+            $vendor=[string]$File.VersionInfo.CompanyName
+            if ($vendor.Length -gt 100) {$vendor=$vendor.Substring(0,100)}
+        }
+        if ($config.hash_components) {
+            $stream=[IO.File]::Open($File.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+            try {$digest=Get-StreamHash $stream $File.FullName} finally {$stream.Dispose()}
+        }
+    } catch {Add-Problem $File.FullName 'metadata_java_no_legible'}
+    $start=$script:Observations.Count
+    Add-Observation 'java' $File.FullName $version $source
+    if ($script:Observations.Count -gt $start) {
+        $o=$script:Observations[$start]; $o.java_vendor=$vendor; $o.sha256=$digest; $o.hash_scope='java_executable_bytes'
+    }
+}
 function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
     if (Test-Expired) {return}
     $script:ArchiveCount++
@@ -85,6 +152,7 @@ function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
         $struts=@($names | Where-Object {$_.EndsWith('org/apache/struts2/dispatcher/Dispatcher.class')}).Count -gt 0
         $log1=@($names | Where-Object {$_.EndsWith('org/apache/log4j/Logger.class')}).Count -gt 0
         $found=@{}
+        $observationStart=$script:Observations.Count
         foreach ($entry in $zip.Entries) {
             if (Test-Expired) {return}
             $name=$entry.FullName.Replace('\','/')
@@ -125,6 +193,27 @@ function Inspect-Archive($Stream, [string]$Path, [int]$Depth=0) {
         if ($core -and -not $found.ContainsKey('log4j-core')) {Add-Observation 'log4j-core' $Path '' 'embedded_classes' $jndi}
         if ($struts -and -not $found.ContainsKey('struts2-core')) {Add-Observation 'struts2-core' $Path '' 'embedded_classes'}
         if ($log1 -and -not $found.ContainsKey('log4j1')) {Add-Observation 'log4j1' $Path '' 'embedded_classes'}
+        if ('tomcat' -in @($config.checks)) {
+            $info=$zip.GetEntry('org/apache/catalina/util/ServerInfo.properties')
+            if ($info) {
+                $data=Read-ZipEntry $info 131072
+                if ($null -ne $data) {
+                    $props=Read-Properties ([Text.Encoding]::UTF8.GetString($data))
+                    $version=''; $source='catalina_metadata_unresolved'
+                    if ($props['server.info'] -match '^Apache Tomcat/([0-9][0-9A-Za-z._+-]{0,79})$') {$version=$Matches[1]; $source='catalina_serverinfo'}
+                    Add-Observation 'tomcat' $Path $version $source
+                }
+            } elseif ($base -eq 'catalina.jar' -or 'org/apache/catalina/startup/Bootstrap.class' -in $names) {
+                Add-Observation 'tomcat' $Path '' 'catalina_without_version'
+            }
+        }
+        if ($config.hash_components -and $script:Observations.Count -gt $observationStart) {
+            $digest=Get-StreamHash $Stream $Path
+            for ($i=$observationStart; $i -lt $script:Observations.Count; $i++) {
+                $script:Observations[$i].sha256=$digest
+                $script:Observations[$i].hash_scope='archive_exact_bytes'
+            }
+        }
         $nestedEntries = $zip.Entries
         if ($script:Log4jOnly) {
             $nestedEntries = @($zip.Entries |
@@ -162,7 +251,8 @@ function Inspect-File($File) {
         } catch {Add-Problem $File.FullName 'version_binario_no_legible'}
         Add-Observation 'php' $File.FullName $version 'windows_product_version'
     }
-    if ($File.Extension -notin @('.jar','.war','.ear','.zip') -or -not (@($config.checks) | Where-Object {$_ -in @('log4j','struts')})) {return}
+    if ($File.Name -ieq 'java.exe' -and $File.Directory.Name -ieq 'bin') {Inspect-Java $File}
+    if ($File.Extension -notin @('.jar','.war','.ear','.zip') -or -not (@($config.checks) | Where-Object {$_ -in @('log4j','struts','tomcat')})) {return}
     if ($script:Log4jOnly -and $File.Extension -eq '.zip') {
         $script:DeferredZip.Add($File)
         return
@@ -178,7 +268,7 @@ function Inspect-ArchiveFile($File) {
         Inspect-Archive $stream $File.FullName
     } catch {Add-Problem $File.FullName 'sin_permiso_o_error_lectura'} finally {if ($stream) {$stream.Dispose()}}
 }
-function Walk-Roots {
+function Walk-ConfiguredRoots {
     foreach ($root in @($config.windows_roots)) {
         if ((Test-Expired) -or $script:FileCount -ge [int]$config.max_files) {$script:BudgetExhausted=$true; break}
         try {$item=Get-Item -LiteralPath $root -Force -ErrorAction Stop} catch {
@@ -205,6 +295,81 @@ function Walk-Roots {
             }
         }
         if (-not $script:BudgetExhausted) {$script:Completed.Add($root)}
+    }
+    foreach ($file in $script:DeferredZip) {
+        if (Test-Expired) {break}
+        Inspect-ArchiveFile $file
+    }
+}
+function Test-Excluded([string]$Path) {
+    foreach ($e in @($config.windows_excludes)) {
+        if ($Path.TrimEnd('\').Equals($e.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase) -or
+            $Path.StartsWith($e.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) {return $true}
+    }
+    return $false
+}
+function Discover-FixedDrives {
+    if (-not $config.windows_discover_fixed_drives) {return}
+    $script:DriveDiscovery='consultado'
+    $original=@($config.windows_roots)
+    $roots=New-Object 'System.Collections.Generic.List[string]'
+    $excludes=@($config.windows_excludes)
+    # Automatic discovery never follows network, removable, or optical drives.
+    try {
+        foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+            if ($drive.DriveType -ne [IO.DriveType]::Fixed) {continue}
+            $name=$drive.Name
+            if (-not $drive.IsReady) {Add-Problem $name 'unidad_fija_no_disponible'; $script:DriveDiscovery='parcial'; continue}
+            $script:FixedDrives+=@($name)
+            foreach ($suffix in @('System Volume Information','$Recycle.Bin','Windows')) {
+                $excludes+=@(Join-Path $name $suffix)
+            }
+            # Project explicit local application roots onto each fixed disk.
+            foreach ($root in $original) {
+                if ($root -match '^[A-Za-z]:\\(.+)$') {$roots.Add((Join-Path $name $Matches[1]))}
+            }
+            if (-not $config.php_inventory_only) {$roots.Add($name)}
+        }
+    } catch {Add-Problem 'unidades_locales' 'descubrimiento_no_disponible'; $script:DriveDiscovery='parcial'}
+    if ($script:FixedDrives.Count -eq 0) {Add-Problem 'unidades_locales' 'ninguna_unidad_fija_disponible'; $script:DriveDiscovery='parcial'}
+    $config.windows_roots=@(($original + $roots.ToArray()) | Select-Object -Unique)
+    $config.windows_excludes=@(($excludes + @($env:windir)) | Where-Object {$_} | Select-Object -Unique)
+}
+function Walk-Roots {
+    if (-not $config.windows_discover_fixed_drives) {Walk-ConfiguredRoots; return}
+    # Round robin: each root receives a directory turn before returning to the first disk.
+    $active=New-Object 'System.Collections.Generic.List[object]'
+    foreach ($root in @($config.windows_roots)) {
+        if (Test-Expired) {break}
+        if (Test-Excluded $root) {continue}
+        try {$item=Get-Item -LiteralPath $root -Force -ErrorAction Stop} catch {
+            if ($_.CategoryInfo.Category -eq 'ObjectNotFound') {$script:Absent.Add($root)}
+            else {Add-Problem $root 'raiz_no_legible'}
+            continue
+        }
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {Add-Problem $root 'raiz_no_recorrida'; continue}
+        $queue=New-Object 'System.Collections.Generic.Queue[string]'
+        $queue.Enqueue($item.FullName)
+        $active.Add(@{root=$root; queue=$queue; partial=$false})
+    }
+    while ($active.Count -gt 0) {
+        foreach ($state in @($active.ToArray())) {
+            if ((Test-Expired) -or $script:FileCount -ge [int]$config.max_files) {$script:BudgetExhausted=$true; break}
+            $dir=$state.queue.Dequeue()
+            try {
+                foreach ($child in (Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+                    if ((Test-Expired) -or $script:FileCount -ge [int]$config.max_files) {$script:BudgetExhausted=$true; $state.partial=$true; break}
+                    if (Test-Excluded $child.FullName) {continue}
+                    if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {Add-Problem $child.FullName 'reparse_point_no_seguido'; $state.partial=$true; continue}
+                    if ($child.PSIsContainer) {$state.queue.Enqueue($child.FullName)} else {Inspect-File $child}
+                }
+            } catch {Add-Problem $dir 'directorio_no_legible'; $state.partial=$true}
+            if ($state.queue.Count -eq 0) {
+                if (-not $state.partial -and -not $script:BudgetExhausted) {$script:Completed.Add($state.root)}
+                [void]$active.Remove($state)
+            }
+        }
+        if ($script:BudgetExhausted) {break}
     }
     foreach ($file in $script:DeferredZip) {
         if (Test-Expired) {break}
@@ -389,10 +554,27 @@ try {
     $script:Stage='php_web_runtime'
     $web=Get-WebRuntimeBounded
     $processes=@($web.processes)
+    if ('java' -in @($config.checks)) {
+        $javaPaths=@($processes | Where-Object {$_.name -match '^javaw?$' -and $_.executable} | ForEach-Object {$_.executable})
+        $javaCommand=Get-Command java.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($javaCommand) {$javaPaths+=@($javaCommand.Source)}
+        foreach ($path in @($javaPaths | Select-Object -Unique)) {
+            if (Test-Expired) {break}
+            if ($path -notmatch '^[A-Za-z]:\\') {continue}
+            try {
+                $file=Get-Item -LiteralPath $path -Force
+                if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {Add-Problem $path 'reparse_point_no_seguido'; continue}
+                Inspect-Java $file
+            } catch {Add-Problem $path 'metadata_java_no_legible'}
+        }
+    }
+
     foreach ($bin in @($web.binaries)) {
         if ('php' -notin @($config.checks)) {continue}
+        $start=$script:Observations.Count
         Add-Observation 'php' $bin.path $bin.version 'windows_product_version'
-        $obs=$script:Observations[$script:Observations.Count-1]
+        if ($script:Observations.Count -eq $start) {continue}
+        $obs=$script:Observations[$start]
         $obs.runtime_state=$bin.runtime_state; $obs.sha256=$bin.sha256
         $obs.provenance=@{provider='no_confirmado'; note='ProductVersion y hash no certifican backports ni firma del proveedor.'}
     }
@@ -422,7 +604,7 @@ try {
         }
     }
     if ($config.php_inventory_only) {
-        # Explicit finite scope; additional application drives require later roots.
+        # PHP inventory-only retains finite application roots, projected to fixed drives if enabled.
         $roots=@('C:\PHP','C:\Program Files\PHP','C:\Program Files (x86)\PHP',
                  'C:\xampp\php','C:\wamp\bin\php','C:\wamp64\bin\php')
         if ($php) {$roots+=Split-Path -Parent $php.Source}
@@ -434,6 +616,7 @@ try {
     }
     $script:Stage='file_search'
     $phpWalkErrorsStart=$script:ErrorCount
+    Discover-FixedDrives
     Walk-Roots
     $phpCollectionErrors+=($script:ErrorCount-$phpWalkErrorsStart)
     $searchState=if ($script:ErrorCount -gt 0 -or $script:BudgetExhausted) {'parcial'} elseif ($script:Completed.Count -eq 0) {'sin_rutas_revisadas'} else {'completado_en_rutas'}
@@ -450,16 +633,16 @@ try {
     }
     $script:Stage='result_serialization'
     $result=@{
-        schema_version=1; collector_version='1.8-cve'; status='recolectado'; platform='windows'; timestamp_utc=[DateTime]::UtcNow.ToString('o')
+        schema_version=1; collector_version='2.0-inventory'; status='recolectado'; platform='windows'; timestamp_utc=[DateTime]::UtcNow.ToString('o')
         system=@{hostname=[Environment]::MachineName; ip_addresses=$localAddresses; PRETTY_NAME=$os.Caption; VERSION_ID=$os.Version; build=$os.BuildNumber; architecture=$os.OSArchitecture}
         observations=@($script:Observations.ToArray()); services=$services; processes=$processes; containers=$containers; php_web=$web; service_coverage=$script:ServiceCoverage
         trend_local=@{services=@($services | Where-Object {$_.name -match 'ds_agent|trend'}); note='Evidencia local; estado de protección y cobertura requieren consola de Seguridad.'}
         coverage=@{
             file_search=$searchState; families=$families
             roots_requested=@($config.windows_roots); roots_completed=@($script:Completed.ToArray()); roots_absent=@($script:Absent.ToArray()); excluded=@($config.windows_excludes)
-            files_seen=$script:FileCount; archives_seen=$script:ArchiveCount; errors_count=$script:ErrorCount; errors=@($script:Errors.ToArray()); budget_exhausted=$script:BudgetExhausted
+            files_seen=$script:FileCount; archives_seen=$script:ArchiveCount; hashed_bytes=$script:HashedBytes; fixed_drives=$script:FixedDrives; drive_discovery=$script:DriveDiscovery; errors_count=$script:ErrorCount; errors=@($script:Errors.ToArray()); budget_exhausted=$script:BudgetExhausted
             elapsed_seconds=[Math]::Round(([DateTime]::UtcNow-$script:Started).TotalSeconds,2); limits=$config
-            limitations=@('Solo rutas configuradas; no prueba ausencia global.','Contenedores: solo inventario; imágenes y contenido interno no inspeccionados.','Correlación por configuración/proceso; no demuestra petición atendida ni exposición pública.','No evalúa condiciones de explotación ni configuraciones de Struts/PHP.','Los volúmenes adicionales requieren raíces explícitas; no se siguen junctions ni reparse points.')
+            limitations=@('Solo rutas configuradas; no prueba ausencia global.','Contenedores: solo inventario; imágenes y contenido interno no inspeccionados.','Correlación por configuración/proceso; no demuestra petición atendida ni exposición pública.','No evalúa condiciones de explotación ni configuraciones de Struts/PHP.','Unidades fijas descubiertas si se habilita la opción; no se siguen junctions ni reparse points. Otros volúmenes necesitan raíces explícitas.')
         }
     }
 } catch {
@@ -469,7 +652,7 @@ try {
         $result.observations=@($script:Observations.ToArray())
         $result.system=@{hostname=[Environment]::MachineName; ip_addresses=$localAddresses}
         $result.services=$services; $result.processes=$processes; $result.containers=$containers
-        $result.coverage=@{file_search='parcial'; limits=$config; errors_count=($script:ErrorCount+1); errors=@($script:Errors.ToArray())+@(@{location=$script:Stage; reason='collector_exception'}); roots_requested=@($config.windows_roots); roots_completed=@($script:Completed.ToArray()); roots_absent=@($script:Absent.ToArray()); budget_exhausted=$script:BudgetExhausted}
+        $result.coverage=@{file_search='parcial'; limits=$config; errors_count=($script:ErrorCount+1); errors=@($script:Errors.ToArray())+@(@{location=$script:Stage; reason='collector_exception'}); roots_requested=@($config.windows_roots); roots_completed=@($script:Completed.ToArray()); roots_absent=@($script:Absent.ToArray()); budget_exhausted=$script:BudgetExhausted; fixed_drives=$script:FixedDrives; drive_discovery=$script:DriveDiscovery; hashed_bytes=$script:HashedBytes}
     }
 }
 [Console]::WriteLine('VIKO_VULN_JSON:'+($result | ConvertTo-Json -Depth 30 -Compress))

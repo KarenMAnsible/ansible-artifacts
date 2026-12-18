@@ -160,7 +160,9 @@ class ReportTests(unittest.TestCase):
             encoded = report.write_reports(r, tmp)
             import base64
             with zipfile.ZipFile(io.BytesIO(base64.b64decode(encoded))) as z:
-                self.assertEqual(len(z.namelist()), 7)
+                self.assertEqual(len(z.namelist()), 9)
+                self.assertIn('componentes.csv', z.namelist())
+                self.assertIn('componentes_unicos.csv', z.namelist())
                 self.assertIn('resultados.txt', z.namelist())
                 self.assertEqual(json.loads(z.read('reporte.json'))['summary']['hosts'], 1)
             h = (Path(tmp) / 'reporte.html').read_text()

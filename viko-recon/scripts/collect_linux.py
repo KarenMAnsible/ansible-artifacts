@@ -5,6 +5,7 @@ No CVE verdicts here: report.py applies the same rules to both platforms.
 import base64
 import datetime
 import glob
+import hashlib
 import io
 import ipaddress
 import json
@@ -42,6 +43,7 @@ class Collector:
         self.log4j_only = set(config.get('checks', [])) == {'log4j'}
         self.deferred_zip = []
         self.file_limit_reported = False
+        self.hashed_bytes = 0
 
     def problem(self, location, reason):
         self.error_count += 1
@@ -90,7 +92,7 @@ class Collector:
             return None
 
     def add(self, component, path, version='', source='', **extra):
-        family = 'php' if component == 'php' else 'struts' if component in ('struts2-core', 'xwork-core', 'struts2-rest-plugin', 'struts2-bean-validation-plugin', 'struts2-javatemplates-plugin') else 'log4j'
+        family = 'php' if component == 'php' else 'struts' if component in ('struts2-core', 'xwork-core', 'struts2-rest-plugin', 'struts2-bean-validation-plugin', 'struts2-javatemplates-plugin') else component if component in ('tomcat', 'java') else 'log4j'
         if family not in self.c.get('checks', ['php', 'log4j', 'struts']):
             return
         if len(self.observations) >= int(self.c.get('max_observations', 2000)):
@@ -123,6 +125,77 @@ class Collector:
             self.problem(entry.filename, 'lectura_excede_limite')
             return None
         return data
+
+    def hash_stream(self, stream, path):
+        """Hash exact inspected bytes, never execute collected content."""
+        if not self.c.get('hash_components', False):
+            return ''
+        total = int(self.c.get('max_total_hash_mb', 256)) * 1048576
+        pos = stream.tell()
+        try:
+            stream.seek(0, 2)
+            size = stream.tell()
+            if size + self.hashed_bytes > total:
+                self.problem(path, 'presupuesto_hash_agotado')
+                return ''
+            stream.seek(0)
+            digest = hashlib.sha256()
+            while True:
+                if self.expired():
+                    return ''
+                data = stream.read(65536)
+                if not data:
+                    break
+                self.hashed_bytes += len(data)
+                if self.hashed_bytes > total:
+                    self.problem(path, 'presupuesto_hash_agotado')
+                    return ''
+                digest.update(data)
+            return digest.hexdigest()
+        except OSError:
+            self.problem(path, 'hash_no_disponible')
+            return ''
+        finally:
+            stream.seek(pos)
+
+    def java_binary(self, path):
+        if 'java' not in self.c.get('checks', []):
+            return
+        if not os.path.isfile(path) or any(o.get('component') == 'java' and o.get('path') == path for o in self.observations):
+            return
+        version, vendor, source = '', '', 'binary_without_version'
+        # Only read approved keys in JDK/JRE release metadata; never run Java.
+        java_home = os.path.dirname(os.path.dirname(path))
+        bases = [java_home]
+        if os.path.basename(java_home) == 'jre':
+            bases.append(os.path.dirname(java_home))
+        for base in bases:
+            release = os.path.join(base, 'release')
+            try:
+                if not stat.S_ISREG(os.stat(release, follow_symlinks=False).st_mode):
+                    continue
+                with open(release, 'rb') as f:
+                    content = f.read(65537)
+                if len(content) > 65536:
+                    self.problem(release, 'metadata_java_excede_limite')
+                    continue
+                props = self.properties(content.decode('utf-8', 'replace'))
+                value = props.get('JAVA_VERSION', '').strip('"')
+                if re.fullmatch(r'[0-9][0-9A-Za-z._+~-]{0,79}', value):
+                    version = value
+                    vendor = props.get('IMPLEMENTOR', '').strip('"')[:100]
+                    source = 'java_release_metadata'
+                    break
+            except OSError:
+                continue
+        digest = ''
+        if self.c.get('hash_components', False):
+            try:
+                with open(path, 'rb') as stream:
+                    digest = self.hash_stream(stream, path)
+            except OSError:
+                self.problem(path, 'hash_no_disponible')
+        self.add('java', path, version, source, java_vendor=vendor, sha256=digest, hash_scope='java_executable_bytes')
 
     def archive(self, source, path, depth=0):
         if self.expired():
@@ -168,6 +241,7 @@ class Collector:
                 struts = any(n.endswith('org/apache/struts2/dispatcher/Dispatcher.class') for n in names)
                 log1 = any(n.endswith('org/apache/log4j/Logger.class') for n in names)
                 found = set()
+                observation_start = len(self.observations)
                 for info, name in zip(infos, names):
                     if self.expired():
                         return
@@ -209,6 +283,26 @@ class Collector:
                 for flag, component in ((core, 'log4j-core'), (struts, 'struts2-core'), (log1, 'log4j1')):
                     if flag and component not in found:
                         self.add(component, path, '', 'embedded_classes', jndi_lookup=jndi if component == 'log4j-core' else None, archive_depth=depth)
+                if 'tomcat' in self.c.get('checks', []):
+                    # ServerInfo belongs to the actual Catalina archive (including nested JARs).
+                    info = next((i for i, n in zip(infos, names)
+                                 if n == 'org/apache/catalina/util/ServerInfo.properties'), None)
+                    if info is not None:
+                        data = self.read_entry(z, info)
+                        if data is not None:
+                            props = self.properties(data.decode('utf-8', 'replace'))
+                            m = re.fullmatch(r'Apache Tomcat/([0-9][0-9A-Za-z._+-]{0,79})',
+                                             props.get('server.info', ''))
+                            self.add('tomcat', path, m.group(1) if m else '',
+                                     'catalina_serverinfo' if m else 'catalina_metadata_unresolved',
+                                     metadata_entry=info.filename, archive_depth=depth)
+                    elif base.lower() == 'catalina.jar' or 'org/apache/catalina/startup/Bootstrap.class' in names:
+                        self.add('tomcat', path, '', 'catalina_without_version', archive_depth=depth)
+                if len(self.observations) > observation_start and self.c.get('hash_components', False):
+                    digest = self.hash_stream(z.fp, path)
+                    for item in self.observations[observation_start:]:
+                        item['sha256'] = digest
+                        item['hash_scope'] = 'archive_exact_bytes'
                 nested = list(zip(infos, names))
                 if self.log4j_only:
                     nested = [
@@ -244,16 +338,18 @@ class Collector:
             s = os.stat(path, follow_symlinks=False)
             if not stat.S_ISREG(s.st_mode):
                 return
-            key = (s.st_dev, s.st_ino)
+            key = os.path.abspath(path) if self.c.get('hash_components', False) else (s.st_dev, s.st_ino)
             if key in self.seen_files:
                 return
             self.seen_files.add(key)
             self.files += 1
             if re.match(r'^php(?:-fpm|[0-9.]+)?$', os.path.basename(path)) and os.access(path, os.X_OK):
                 self.add('php', path, '', 'binary_without_version')
+            if os.path.basename(path) == 'java' and os.path.basename(os.path.dirname(path)) == 'bin':
+                self.java_binary(path)
             if not path.lower().endswith(('.jar', '.war', '.ear', '.zip')):
                 return
-            if not set(self.c.get('checks', [])) & {'log4j', 'struts'}:
+            if not set(self.c.get('checks', [])) & {'log4j', 'struts', 'tomcat'}:
                 return
             if s.st_size > int(self.c.get('max_archive_mb', 128)) * 1024 * 1024:
                 self.problem(path, 'zip_excede_tamano')
@@ -758,6 +854,15 @@ class Collector:
                 except ValueError:
                     pass
             services, processes, trend, containers = self.context()
+            if 'java' in self.c.get('checks', []):
+                java_paths = {p.get('executable') for p in processes if p.get('name') == 'java' and p.get('executable')}
+                java_path = shutil.which('java')
+                if java_path:
+                    java_paths.add(os.path.realpath(java_path))
+                for path in sorted(java_paths):
+                    if self.expired():
+                        break
+                    self.java_binary(path)
             if 'php' in self.c.get('checks', []) and self.php_inventory:
                 self.php_runtime(services, processes)
             if not self.c.get('php_inventory_only', False):
@@ -778,14 +883,14 @@ class Collector:
                 if self.budget_exhausted: families[family]['status'] = 'parcial'
             else:
                 families[family] = {'status': file_search, 'sources': ['archivos en raíces configuradas']}
-        return {'schema_version': 1, 'collector_version': '1.8-cve', 'status': 'recolectado', 'platform': 'linux', 'system': system,
+        return {'schema_version': 1, 'collector_version': '2.0-inventory', 'status': 'recolectado', 'platform': 'linux', 'system': system,
                 'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 'observations': self.observations, 'services': services, 'processes': processes,
                 'trend_local': trend, 'containers': containers, 'php_web': getattr(self, 'php_web', {}),
                 'coverage': {'file_search': file_search, 'families': families,
                              'roots_requested': [] if self.c.get('php_inventory_only', False) else self.c.get('linux_roots', []), 'roots_completed': self.completed_roots,
                              'roots_absent': self.missing_roots, 'excluded': self.c.get('linux_excludes', []),
-                             'files_seen': self.files, 'archives_seen': self.archives, 'errors_count': self.error_count,
+                             'files_seen': self.files, 'archives_seen': self.archives, 'hashed_bytes': self.hashed_bytes, 'errors_count': self.error_count,
                              'errors': self.errors, 'budget_exhausted': self.budget_exhausted,
                              'elapsed_seconds': round(time.monotonic() - self.started, 2),
                              'limits': self.c,
