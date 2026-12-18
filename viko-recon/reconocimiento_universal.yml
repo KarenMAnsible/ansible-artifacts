@@ -19,9 +19,12 @@
               groups.get('assessment_linux_password', []) +
               groups.get('assessment_linux_key', [])
             ) | length) == 0
-          - ansible_play_hosts_all | select('search', '(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$') | list | length == 0
-        fail_msg: 'Usar Limit explícito (máximo 20), sin AAP, BRULUART ni aliases GCP obsoletos.'
+        fail_msg: 'Usar Limit explícito (máximo 20), respetando el control central de alcance.'
       any_errors_fatal: true
+      tags: always
+
+    - name: Aplicar política de alcance VIKO
+      ansible.builtin.import_tasks: tasks/assessment_scope.yml
       tags: always
 
   tasks:

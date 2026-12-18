@@ -6,9 +6,7 @@ import re
 from pathlib import Path
 import yaml
 
-BLOCK = re.compile(r'brul(?:u)?art|ansible-viko|^alibaba_viko_ecs_ansible$|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$',re.I)
-GROUPS=('assessment_windows_password','assessment_linux_password','assessment_linux_key')
-EXCLUDED=('assessment_pendientes','assessment_inactivos','assessment_sin_conectividad','assessment_migracion')
+from assessment_scope import BLOCK, GROUPS, EXCLUDED, read_exceptions, validate_exceptions
 
 
 def group_members(tree):
@@ -24,14 +22,22 @@ def group_members(tree):
     return result
 
 
-def plan(tree,key_labels,size=20):
+def plan(tree,key_labels,size=20,exceptions=None):
     if not 1<=size<=20:raise ValueError('Máximo 20 por nodo')
     g=group_members(tree)
     if any(k not in g for k in GROUPS):raise ValueError('Grupos assessment incompletos')
     eligible=set().union(*(g[k] for k in GROUPS))
     if any(sum(a in g[k] for k in GROUPS)!=1 for a in eligible):raise ValueError('Grupos de acceso superpuestos')
-    blocked=set().union(*(g.get(k,set()) for k in EXCLUDED))
-    omitted=sorted(a for a in eligible if a in blocked or BLOCK.search(a))
+    policy=validate_exceptions(read_exceptions() if exceptions is None else exceptions)
+    all_hosts=set().union(*g.values())
+    temporary=set().union(*policy.values())
+    if temporary-all_hosts:
+        raise ValueError('Excepciones fuera del inventario')
+    blocked=set().union(*(g.get(k,set()) for k in EXCLUDED),temporary)
+    omitted=sorted(a for a in all_hosts if a in blocked or BLOCK.search(a))
+    reasons={a: ([k for k in EXCLUDED if a in g.get(k,set())]
+                 + ['yaml:'+k for k,v in policy.items() if a in v]
+                 + (['permanente'] if BLOCK.search(a) else [])) for a in omitted}
     batches={};pending=[]
     for mode in GROUPS:
         for alias in sorted(g[mode]-set(omitted)):
@@ -51,7 +57,7 @@ def plan(tree,key_labels,size=20):
             nodes.append({'template':'VIKO - Assessment Universal','access_mode':mode,'platform':platform,
                           'machine_credential_label':label or None,'limit':','.join(seq),'host_count':len(seq),
                           'extra_vars':{'vuln_access_mode':mode,'vuln_use_vault':True}})
-    return {'nodes':nodes,'pending_key_mapping':pending,'excluded':omitted,
+    return {'nodes':nodes,'pending_key_mapping':pending,'excluded':omitted,'excluded_reasons':reasons,
             'note':'Plan offline; validar credencial Machine y usuario por alias en AAP; no se crea ni ejecuta workflow.'}
 
 

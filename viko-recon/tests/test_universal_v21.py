@@ -86,9 +86,9 @@ class Consolidation(unittest.TestCase):
             p.write_text(json.dumps({'schema_version':1,'catalog':{},'hosts':[{'metadata':{'alias':'x','fecha_utc':'2026-12-18T10:00:00Z'},'raw':{'status':'parcial'},'correlation':[]}]}))
             q.write_text(json.dumps({'schema_version':1,'host':'x','observations':{'fecha_utc':'2026-12-18T10:00:00Z','status':'no_evaluado'},'findings':[]}))
             rows,_,_=consolidate([p,q]); self.assertEqual(set(rows),{('x','sap'),('x','iis')})
-    def test_plan_excludes_unknown_keys_and_bruluart(self):
+    def test_plan_excludes_unknown_keys_and_allows_bruluart(self):
         groups={'all':{'children':{'assessment_windows_password':{'hosts':{'win':{},'bruluart_host':{}}},'assessment_linux_password':{'hosts':{'lin':{}}},'assessment_linux_key':{'hosts':{'key1':{},'key2':{}}}}}}
-        result=plan(groups,{'key1':'Machine A'},20)
-        self.assertEqual(result['pending_key_mapping'],['key2']);self.assertEqual(result['excluded'],['bruluart_host'])
-        self.assertEqual(sum(n['host_count'] for n in result['nodes']),3)
+        result=plan(groups,{'key1':'Machine A'},20,{'inactivos':[],'sin_conectividad':[]})
+        self.assertEqual(result['pending_key_mapping'],['key2']);self.assertEqual(result['excluded'],[])
+        self.assertEqual(sum(n['host_count'] for n in result['nodes']),4)
         self.assertTrue(all(n['host_count']<=20 for n in result['nodes']))

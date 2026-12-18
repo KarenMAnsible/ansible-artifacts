@@ -15,7 +15,7 @@
     sap_report_root: /viko-reportes/TXT
     sap_run_id: "{{ awx_job_id | default(tower_job_id | default('')) }}"
   pre_tasks:
-    - name: Validar alcance piloto y proteger infraestructura en migracion
+    - name: Validar alcance piloto SAP
       ansible.builtin.assert:
         that:
           - not ansible_check_mode
@@ -23,12 +23,17 @@
           - ansible_play_hosts_all | length > 0
           - ansible_play_hosts_all | length <= (sap_max_hosts | int)
           - sap_max_hosts | int >= 1 and sap_max_hosts | int <= 20
-          - ansible_play_hosts_all | select('search', '(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$') | list | length == 0
           - sap_access_mode in ['password', 'key']
           - sap_scan_seconds | int >= 30 and sap_scan_seconds | int <= 180
           - sap_run_id | string is match('^[0-9]+$')
-        fail_msg: "Usar Limit explicito (max. 20 hosts), PASS/KEY, ID numerico de job y excluir BRULUART y AAP."
+        fail_msg: "Usar Limit explicito (max. 20 hosts), PASS/KEY, ID numerico de job y respetar el control central de alcance."
       run_once: true
+      any_errors_fatal: true
+      tags: always
+
+    - name: Aplicar política de alcance VIKO
+      ansible.builtin.import_tasks: tasks/assessment_scope.yml
+      tags: always
 
     - name: Verificar montaje de reportes en el EE
       ansible.builtin.stat:
@@ -74,13 +79,12 @@
           ansible.builtin.include_tasks: tasks/vault_accesos.yml
           no_log: true
 
-        - name: Validar modo de autenticacion y exclusion de migracion
+        - name: Validar modo de autenticacion SAP
           ansible.builtin.assert:
             that:
               - _viko_access.mode == sap_access_mode
               - _viko_access.mode != 'key' or _viko_access.family == 'linux'
-              - _viko_access.customer | default('') | string is not search('(?i)brul(?:u)?art')
-            fail_msg: "Modo, cliente o alcance no autorizado."
+            fail_msg: "Modo de autenticacion no autorizado."
           no_log: true
 
         - name: Seleccionar recolector segun familia registrada

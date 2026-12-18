@@ -1,0 +1,49 @@
+---
+# Control en el controlador, antes del Vault y de cualquier tarea remota.
+- name: Aplicar alcance central de reconocimiento
+  any_errors_fatal: true
+  run_once: true
+  tags: always
+  vars:
+    _viko_scope_exceptions: "{{ lookup('ansible.builtin.file', playbook_dir + '/../viko-tools/assessment_excepciones.yml') | from_yaml }}"
+  block:
+    - name: Verificar estructura de excepciones
+      ansible.builtin.assert:
+        that:
+          - _viko_scope_exceptions is mapping
+          - "['inactivos', 'sin_conectividad'] | difference(_viko_scope_exceptions.keys() | list) | length == 0"
+          - "_viko_scope_exceptions.keys() | list | difference(['inactivos', 'sin_conectividad', 'migracion']) | length == 0"
+        fail_msg: 'Archivo central de excepciones inválido; no se realizará conexión.'
+
+    - name: Validar listas de aliases exactos
+      ansible.builtin.assert:
+        that:
+          - (_viko_scope_exceptions.get(item, []) | type_debug) == 'list'
+          - _viko_scope_exceptions.get(item, []) | reject('string') | list | length == 0
+          - _viko_scope_exceptions.get(item, []) | reject('match', '^[A-Za-z0-9_.-]+\Z') | list | length == 0
+        fail_msg: 'Excepciones inválidas; usar listas de aliases sin patrones.'
+      loop: ['inactivos', 'sin_conectividad', 'migracion']
+
+    - name: Rechazar duplicados y destinos fuera del alcance
+      vars:
+        _viko_scope_temporary: "{{ _viko_scope_exceptions.inactivos + _viko_scope_exceptions.sin_conectividad + _viko_scope_exceptions.get('migracion', []) }}"
+      ansible.builtin.assert:
+        that:
+          - _viko_scope_temporary | unique(case_sensitive=true) | list | length == _viko_scope_temporary | length
+          - ansible_play_hosts_all | length > 0
+          - ansible_play_hosts_all | select('search', '(?i)ansible-viko|^alibaba_viko_ecs_ansible$|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$') | list | length == 0
+          - ansible_play_hosts_all | intersect(_viko_scope_temporary) | length == 0
+          - >-
+            ansible_play_hosts_all | intersect(
+              groups.get('assessment_pendientes', []) +
+              groups.get('assessment_inactivos', []) +
+              groups.get('assessment_sin_conectividad', []) +
+              groups.get('assessment_migracion', [])
+            ) | length == 0
+          - >-
+            ansible_play_hosts_all | difference(
+              groups.get('assessment_windows_password', []) +
+              groups.get('assessment_linux_password', []) +
+              groups.get('assessment_linux_key', [])
+            ) | length == 0
+        fail_msg: 'Alcance no autorizado: revisar exclusiones centrales, grupos de acceso y Limit. No se realizará conexión.'

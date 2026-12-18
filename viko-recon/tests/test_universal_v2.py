@@ -142,7 +142,7 @@ class ConfigurationV2Tests(unittest.TestCase):
         self.assertTrue(tasks[1]['block'][1]['no_log'])
         self.assertIn('vuln_use_vault', str(tasks[1]))
         self.assertIn('tomcat', yaml.safe_load((ROOT/'vars/defaults.yml').read_text())['vuln_defaults_checks'])
-        self.assertIn('brul', str(play['pre_tasks']))
+        self.assertIn('tasks/assessment_scope.yml', str(play['pre_tasks']))
 
     def test_windows_static_safety_contract(self):
         code = (ROOT/'scripts/collect_windows.ps1').read_text()

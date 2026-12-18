@@ -33,7 +33,7 @@ Playbook: viko-recon/assessment_sap_vault.yml
 Inventario: Assessment-Servidores.
 Credenciales: Vault existente; en KEY, también la Machine con la llave correcta. Conservar protocolo, puertos y configuración de transporte del inventario. Sin Survey de acceso; no pasar contraseñas ni ansible_user/ansible_password por Extra vars. No habilitar escalada. Sin job slicing; forks 1 inicialmente (5 tras medir). Tareas concurrentes habilitadas.
 Timeout global piloto: 900 segundos para 1-3 hosts.
-Limit solicitado al lanzar. No usar all para este piloto; máximo 20, comenzar con uno. Excluir BRULUART hasta que termine migración; hay comprobación por alias y cliente del Vault. AAP y localhost excluidos como destinos.
+Limit solicitado al lanzar. No usar all para este piloto; máximo 20, comenzar con uno. Desde V2.1.4, usar inventario con grupos assessment y la política central de alcance (RECONOCIMIENTO_V214.md); BRULUART no se excluye por cliente. AAP y localhost siguen excluidos.
 
 Extra vars iniciales para PASS:
 ```yaml
@@ -50,7 +50,7 @@ Para rutas adicionales conocidas, se pueden configurar sap_extra_linux_roots y s
 1. PASS Windows: huawei_macma_huawei_sap_erppro_drp (conectividad y credenciales confirmadas por el assessment de NemesIIS de hoy; confirmar ventana de reconocimiento si aplica).
 2. Revisar TXT/CSV y niveles de versión; luego huawei_macma_huawei_sap_bwpro_drp y huawei_macma_huawei_saprouter por separado. SAPROUTER sirve como control negativo para CVE de Gateway/ABAP (no confundir SAProuter con Gateway).
 3. Después seleccionar un Linux SAP con acceso listo, autorizado y confirmado. Probar KEY con la Machine correcta; no mezclar distintas llaves por ahora.
-4. No ejecutar en BRULUART durante migración.
+4. Bloquear por alias los equipos con migración confirmada en la política central; no bloquear a todo BRULUART.
 
 ## Evidencias
 Dentro del EE: /viko-reportes/TXT/SAP/job_<ID>/

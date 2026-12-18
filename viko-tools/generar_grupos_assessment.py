@@ -6,6 +6,7 @@ from pathlib import Path
 from collections import Counter
 
 import yaml
+from assessment_scope import validate_exceptions, read_exceptions
 
 ROOT = Path(__file__).resolve().parents[1]
 INV = ROOT / "inventories/assessment/hosts.yml"
@@ -27,7 +28,8 @@ vault = yaml.load(sys.stdin, Loader=Loader)
 vault = vault["viko_assessment_access"]
 
 data = yaml.safe_load(INV.read_text())
-exceptions = yaml.safe_load(EXC.read_text())
+exception_data = read_exceptions(EXC)
+exceptions = validate_exceptions(exception_data)
 
 children = data["all"]["children"]
 
@@ -48,6 +50,7 @@ names = [
     "assessment_pendientes",
     "assessment_inactivos",
     "assessment_sin_conectividad",
+    "assessment_migracion",
 ]
 
 base = {
@@ -58,13 +61,17 @@ base = {
 hosts = get_hosts(base)
 groups = {name: [] for name in names}
 
-inactive = set(exceptions.get("inactivos", []))
-offline = set(exceptions.get("sin_conectividad", []))
+inactive = exceptions["inactivos"]
+offline = exceptions["sin_conectividad"]
+migration = exceptions["migracion"]
 
-if inactive & offline:
-    sys.exit("ERROR: excepciones duplicadas")
+# Fail closed for existing manual migration group until its aliases are
+# explicitly transferred to the central policy (or removed deliberately).
+previous_migration = get_hosts({"assessment_migracion": children.get("assessment_migracion", {})})
+if previous_migration - migration and "migracion" not in exception_data:
+    sys.exit("ERROR: trasladar assessment_migracion a la lista migracion antes de regenerar")
 
-if (inactive | offline) - hosts:
+if (inactive | offline | migration) - hosts:
     sys.exit("ERROR: excepciones fuera del inventario")
 
 if hosts - set(vault):
@@ -77,6 +84,8 @@ for host in sorted(hosts):
         group = "assessment_inactivos"
     elif host in offline:
         group = "assessment_sin_conectividad"
+    elif host in migration:
+        group = "assessment_migracion"
     elif r.get("status") != "listo":
         group = "assessment_pendientes"
     else:

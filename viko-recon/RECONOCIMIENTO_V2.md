@@ -44,7 +44,7 @@ En cada ejecución elegir un límite explícito de 1 a 20 aliases elegibles:
 * Plantillas existentes que no definen vuln_access_mode conservan la activación histórica de Vault
   vía vuln_use_vault. Ante fallo de preparación de acceso se detiene el job antes de recolectar.
   Las familias explícitas siguen funcionando, incluyendo php_inventory_only y legacy Log4j sin Python.
-* Sigue excluido BRULUART por migración, controlador y aliases obsoletos, pendientes/inactivos/sin conectividad.
+* V2.1.4 sustituye la exclusión fija de BRULUART: consultar RECONOCIMIENTO_V214.md. Se mantienen las guardas de controlador, aliases obsoletos y exclusiones operativas.
   No se amplía el máximo de 20. No usar all sin límite. El workflow futuro debe tener nodos
   por Machine, límites y Vault predeterminados; no se crea en este parche.
 

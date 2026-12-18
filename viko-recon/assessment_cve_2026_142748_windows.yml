@@ -19,9 +19,12 @@
           - not ansible_check_mode
           - ansible_limit | default('') | trim | length > 0
           - ansible_play_hosts_all | length <= 20
-          - ansible_play_hosts_all | select('search', '(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$') | list | length == 0
-        fail_msg: 'Usar Limit explícito (máximo 20); excluir BRULUART y AAP.'
+        fail_msg: 'Usar Limit explícito (máximo 20); respetar el control central de alcance.'
       any_errors_fatal: true
+      tags: always
+
+    - name: Aplicar política de alcance VIKO
+      ansible.builtin.import_tasks: tasks/assessment_scope.yml
       tags: always
 
   tasks:

@@ -4,7 +4,7 @@ Base exacta del ZIP: 4419d310fd73928426f3a3eb73c6393887c0b950.
 Reconocimiento de solo lectura; no instala, parchea, reinicia ni ejecuta Java.
 No modifica Vault, inventario, credenciales, procedimientos SAP/IIS ni remediación V3.
 Se mantiene una plantilla universal y guardas originales (hasta 20 aliases por Job,
-no mezclar PASS/KEY en un Job, exclusión AAP/BRULUART/aliases obsoletos).
+no mezclar PASS/KEY en un Job, exclusiones de alcance; V2.1.4 actualiza estas últimas).
 
 ## Matriz revisada
 
@@ -165,6 +165,6 @@ capacidad real. Asegurar recolección de evidencias incluso si algún nodo falla
 no disparar remediación automáticamente. SAP/IIS pueden ser nodos separados con
 sus propios guards y grupos, tras validar sus pilotos. El planificador solo
 genera nodos de reconocimiento universal; no configura workflow en AAP.
-Dejar BRULUART tal como está en inventario; exclusión operativa vigente hasta
-confirmar alcance de migración. No borrar plantillas ni repositorios antiguos
+Desde V2.1.4, BRULUART queda elegible si cumple las guardas normales; las
+excepciones por migración se registran por alias (RECONOCIMIENTO_V214.md). No borrar plantillas ni repositorios antiguos
 antes de revisar programaciones, notificaciones, RBAC y dependencias.
