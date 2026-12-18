@@ -149,7 +149,7 @@ class ConfigurationV2Tests(unittest.TestCase):
         self.assertIn('[IO.DriveType]::Fixed', code)
         self.assertIn('System Volume Information', code)
         self.assertIn('ReparsePoint', code)
-        self.assertIn('Discover-FixedDrives\n    Walk-Roots', code)
+        self.assertLess(code.rindex('    Discover-FixedDrives'), code.rindex('    Walk-Roots'))
         self.assertIn('catalina/util/ServerInfo.properties', code)
         self.assertIn('Get-StreamHash $Stream $Path', code)
         self.assertNotIn('Invoke-Bounded $javaCommand', code)

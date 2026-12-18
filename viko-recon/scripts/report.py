@@ -282,7 +282,7 @@ def component_inventory(host, observations, checks):
             continue
         row = {k: host[k] for k in ('host', 'address', 'customer')}
         row.update(family=family, component=component)
-        row.update({k: o.get(k, '') for k in ('path', 'version', 'version_source', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'hash_scope', 'package', 'package_version', 'runtime_state')})
+        row.update({k: o.get(k, '') for k in ('path', 'version', 'version_source', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'java_sap_build', 'java_sap_build_source', 'java_sap_dll_product_version', 'installation_context', 'hash_scope', 'package', 'package_version', 'runtime_state')})
         row['sha256'] = valid_sha256(o.get('sha256'))
         row['application_owner'], row['owner_evidence'] = component_owner(o)
         # Never combine different components, hosts or hash scopes.
@@ -374,7 +374,7 @@ def build_report(payload):
                                package_version=o.get('package_version', ''), jndi_lookup=o.get('jndi_lookup'),
                                status=status, note=note, action=rule['action'], source=rule.get('tomcat_ranges', {}).get('.'.join(str(o.get('version','')).split('.')[:2]), {}).get('source', rule['source']),
                                runtime_exposure='no_evaluada', application_owner='por_identificar')
-                finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance', 'hash_scope', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version')})
+                finding.update({k: o.get(k, '') for k in ('runtime_state', 'loaded_generation', 'sha256', 'provenance', 'hash_scope', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'java_sap_build', 'java_sap_build_source', 'java_sap_dll_product_version', 'installation_context')})
                 finding['application_owner'], finding['owner_evidence'] = component_owner(o)
                 if finding['application_owner'] == 'SAP':
                     finding['action'] = 'Coordinar con responsable SAP; no sustituir componentes empotrados automáticamente. ' + finding['action']
@@ -411,7 +411,7 @@ def build_report(payload):
                      status='componente_informativo', note='No se atribuye automáticamente un CVE de core a este componente.',
                      action='Identificar aplicación y revisar aviso del proveedor.', source='', runtime_exposure='no_evaluada')
             f['application_owner'], f['owner_evidence'] = component_owner(o)
-            f.update({k: o.get(k, '') for k in ('sha256', 'hash_scope', 'java_vendor','java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version')})
+            f.update({k: o.get(k, '') for k in ('sha256', 'hash_scope', 'java_vendor','java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version', 'java_sap_build', 'java_sap_build_source', 'java_sap_dll_product_version', 'installation_context')})
             if family in ('tomcat', 'java'):
                 f.update(status='inventario_requiere_validacion_cve', note='Inventario complementario; las filas CVE separadas cubren solo los avisos enumerados.',
                          action='Validar versión, variante, configuración y boletines del fabricante; no se acredita remediación.',
@@ -653,6 +653,17 @@ def render_text(report):
             'Cobertura TrendAI declarada: ' + clean(host['security_coverage']),
             'Fuente de cobertura TrendAI: ' + clean(host['security_coverage_source']),
         ]
+        if 'archives_admitted' in coverage:
+            lines.append('Comprimidos candidatos / admitidos / abiertos / omitidos por cuota: ' +
+                         clean([coverage.get(k, 'sin dato') for k in ('archives_seen', 'archives_admitted', 'archives_opened', 'archives_omitted_budget')]))
+            lines.append('Motivos de presupuesto: ' + clean(json.dumps(coverage.get('budget_reasons', {}), ensure_ascii=False, sort_keys=True)))
+            lines.append('Omisiones por motivo (total, no solo ejemplos): ' + clean(json.dumps(coverage.get('problem_reasons', {}), ensure_ascii=False, sort_keys=True)))
+            lines.append('Exclusiones de alcance: ' + clean(coverage.get('exclusions_count', 0)))
+            for item in coverage.get('exclusion_examples', []):
+                lines.append('  ' + clean(item.get('location','')) + ': ' + clean(item.get('reason','')))
+            lines.append('Telemetría por volumen:')
+            for drive in coverage.get('drive_telemetry', []):
+                lines.append('  ' + clean(json.dumps(drive, ensure_ascii=False, sort_keys=True)))
         if host['collection_reason']:
             lines.append('Motivo de recolección pendiente: ' + clean(host['collection_reason']))
         diagnostic = host.get('diagnostics', {})
@@ -710,7 +721,7 @@ def render_text(report):
                 lines.append('    Producto probable: ' + clean(finding['application_owner']) + ' | ' + clean(finding.get('owner_evidence','')))
             if finding.get('sha256'):
                 lines.append('    SHA256: ' + clean(finding['sha256']))
-            for key in ('java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version'):
+            for key in ('java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version', 'java_sap_build', 'java_sap_build_source', 'java_sap_dll_product_version', 'installation_context'):
                 if finding.get(key): lines.append('    '+key+': '+clean(finding[key]))
             if finding.get('java_vendor'):
                 lines.append('    Implementador Java declarado: ' + clean(finding['java_vendor']))
@@ -817,13 +828,15 @@ def write_reports(report, out, txt_dir=''):
         for family in ('php', 'log4j', 'struts', 'tomcat', 'java'):
             row[family] = h['family_status'].get(family, 'no_solicitado')
         row.update(scan_requested=h.get('scan_request',{}).get('scan_seconds',''), scan_received=h['coverage'].get('limits',{}).get('scan_seconds',''), elapsed_seconds=h['coverage'].get('elapsed_seconds',''), budget_exhausted=h['coverage'].get('budget_exhausted',''))
+        row.update({k: h['coverage'].get(k, '') for k in ('archives_seen', 'archives_admitted', 'archives_opened', 'archives_omitted_budget', 'exclusions_count')})
+        row['budget_reasons'] = json.dumps(h['coverage'].get('budget_reasons', {}), ensure_ascii=False, sort_keys=True) if 'budget_reasons' in h['coverage'] else ''
         hosts.append(row)
     files = {
         'resultados.txt': render_text(report),
         'reporte.json': json.dumps(report, ensure_ascii=False, indent=2).encode('utf-8'),
-        'resumen.csv': csv_bytes(hosts, ['customer', 'host', 'address', 'platform', 'security_coverage', 'collection_status', 'coverage_status', 'coverage_errors', 'observations_count', 'php', 'php_result', 'php_versions', 'runtime_web', 'coverage_php', 'evidence', 'next_action', 'log4j', 'struts', 'tomcat', 'java', 'review_required', 'scan_requested', 'scan_received', 'elapsed_seconds', 'budget_exhausted']),
-        'hallazgos.csv': csv_bytes(report['findings'], ['customer', 'host', 'address', 'security_coverage', 'family', 'cve', 'severity', 'component', 'version', 'version_source', 'package', 'package_version', 'path', 'jndi_lookup', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'status', 'result', 'runtime_observed', 'runtime_web', 'coverage_php', 'evidence', 'note', 'action', 'source']),
-        'componentes.csv': csv_bytes(report.get('components', []), ['customer', 'host', 'address', 'family', 'component', 'version', 'version_source', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'package', 'package_version', 'path', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'content_group', 'runtime_state', 'observed_pids']),
+        'resumen.csv': csv_bytes(hosts, ['customer', 'host', 'address', 'platform', 'security_coverage', 'collection_status', 'coverage_status', 'coverage_errors', 'observations_count', 'php', 'php_result', 'php_versions', 'runtime_web', 'coverage_php', 'evidence', 'next_action', 'log4j', 'struts', 'tomcat', 'java', 'review_required', 'scan_requested', 'scan_received', 'elapsed_seconds', 'budget_exhausted', 'budget_reasons', 'archives_seen', 'archives_admitted', 'archives_opened', 'archives_omitted_budget', 'exclusions_count']),
+        'hallazgos.csv': csv_bytes(report['findings'], ['customer', 'host', 'address', 'security_coverage', 'family', 'cve', 'severity', 'component', 'version', 'version_source', 'package', 'package_version', 'path', 'jndi_lookup', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'java_sap_build', 'java_sap_build_source', 'java_sap_dll_product_version', 'installation_context', 'status', 'result', 'runtime_observed', 'runtime_web', 'coverage_php', 'evidence', 'note', 'action', 'source']),
+        'componentes.csv': csv_bytes(report.get('components', []), ['customer', 'host', 'address', 'family', 'component', 'version', 'version_source', 'java_vendor', 'java_runtime_version', 'java_variant', 'java_version_hint', 'java_product_version', 'java_file_version', 'java_sap_build', 'java_sap_build_source', 'java_sap_dll_product_version', 'installation_context', 'package', 'package_version', 'path', 'application_owner', 'owner_evidence', 'sha256', 'hash_scope', 'content_group', 'runtime_state', 'observed_pids']),
         'componentes_unicos.csv': csv_bytes(report.get('component_groups', []), ['customer', 'host', 'address', 'family', 'component', 'versions', 'application_owner', 'owners', 'sha256', 'hash_scope', 'content_group', 'grouping', 'path_count', 'observations', 'paths']),
         'reporte.html': render_html(report),
         'cruce_inventario.csv': csv_bytes(report.get('inventory_audit', []), ['host', 'customer', 'address', 'in_aap', 'in_access_records', 'inventory_port', 'prepared_port', 'mode', 'prepared_status', 'selected_this_job', 'port_mismatch', 'audit_result', 'note'])

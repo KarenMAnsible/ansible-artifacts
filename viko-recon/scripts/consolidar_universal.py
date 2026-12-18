@@ -60,7 +60,7 @@ def records(data):
                            coverage=cov.get('families',{}).get(family,{}).get('status',cov.get('file_search','no_evaluado')),
                            state=host.get('family_status',{}).get(family,'no_evaluado'), requested=host.get('scan_request',{}).get('scan_seconds',''),
                            received=cov.get('limits',{}).get('scan_seconds',''), elapsed=cov.get('elapsed_seconds',''),
-                           budget=cov.get('budget_exhausted',''), errors=cov.get('errors_count',''), huawei=host.get('huawei_agent',{}),
+                           budget=cov.get('budget_exhausted',''), budget_reasons=cov.get('budget_reasons',''), archives_seen=cov.get('archives_seen',''), archives_admitted=cov.get('archives_admitted',''), archives_opened=cov.get('archives_opened',''), archives_omitted_budget=cov.get('archives_omitted_budget',''), exclusions_count=cov.get('exclusions_count',''), drive_telemetry=cov.get('drive_telemetry',[]), errors=cov.get('errors_count',''), huawei=host.get('huawei_agent',{}),
                            findings=[f for f in data['findings'] if f['host']==alias and f['family']==family],
                            components=[c for c in data.get('components',[]) if c['host']==alias and c['family']==family])
     elif data.get('schema_version')==1 and 'catalog' in data and 'hosts' in data:
@@ -107,9 +107,9 @@ def consolidate(paths):
     return selected,history,inventory
 
 
-SUMMARY=['alias','customer','address','family','date','job','collection','coverage','state','requested','received','elapsed','budget','errors','source_file','source_sha256']
-FINDING=['cve','severity','component','version','version_source','path','application_owner','java_vendor','java_runtime_version','java_variant','java_version_hint','status','note','action','source','sha256']
-COMPONENT=['component','version','version_source','path','application_owner','java_vendor','java_runtime_version','java_variant','java_version_hint','java_product_version','java_file_version','sha256','content_group','observed_pids']
+SUMMARY=['alias','customer','address','family','date','job','collection','coverage','state','requested','received','elapsed','budget','budget_reasons','archives_seen','archives_admitted','archives_opened','archives_omitted_budget','exclusions_count','errors','source_file','source_sha256']
+FINDING=['cve','severity','component','version','version_source','path','application_owner','java_vendor','java_runtime_version','java_variant','java_version_hint','java_sap_build','java_sap_build_source','java_sap_dll_product_version','installation_context','status','note','action','source','sha256']
+COMPONENT=['component','version','version_source','path','application_owner','java_vendor','java_runtime_version','java_variant','java_version_hint','java_sap_build','java_sap_build_source','java_sap_dll_product_version','installation_context','java_product_version','java_file_version','sha256','content_group','observed_pids']
 
 
 def write_excel(paths,out):
@@ -154,6 +154,12 @@ def write_excel(paths,out):
         if r.get('huawei') and (r['alias'] not in latest or date(r['date'])>date(latest[r['alias']]['date'])):
             latest[r['alias']]=r
     sheet('Huawei',identity+['huawei'],list(latest.values()))
+    # Latest selected snapshots: each job/drive once, not one row per family.
+    volume_rows={}
+    for r in rows:
+        for drive in r.get('drive_telemetry', []):
+            volume_rows[(r['alias'],r['job'],r['date'],drive.get('drive',''))]=dict(pick(r,identity),**drive)
+    sheet('Volumenes',identity+['drive','status','files_seen','file_initial_quota','file_quota','archives_seen','archives_admitted','archives_opened','archives_omitted','archive_initial_quota','archive_quota','dirs_started','dirs_completed','duplicate_dirs','pending_dirs','pending_archives','errors','exclusions','elapsed_seconds','roots'], list(volume_rows.values()))
     sheet('Cambios IP',['alias','addresses','nota'],[dict(alias=k,addresses=sorted(v),nota='Validar identidad del activo; no fusionar por IP') for k,v in inventory.items() if len(v)>1])
     sheet('Alcance',['nota'],[{'nota':n} for n in ['Última corrida por alias/familia; fallo reciente no queda oculto por éxito antiguo.','No es inventario de todos los equipos: solo entradas seleccionadas.','SAP/IIS conservan estados originales; no equivalen a corregido.','No se prueban exposición, backports ni ausencia global.','Consultar los JSON de origen para evidencia completa.']])
     out=Path(out)
