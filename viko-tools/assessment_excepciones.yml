@@ -1,0 +1,6 @@
+inactivos:
+  - huawei_viko_new_tag_dev
+  - huawei_viko_new_tag_pro
+
+sin_conectividad:
+  - gcp_viko_rackware_1_vm
