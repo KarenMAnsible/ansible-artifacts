@@ -1,0 +1,54 @@
+---
+# The plan is regenerated and matched to the approved digest before this file.
+- name: Exigir plan apt para esta versión piloto
+  ansible.builtin.assert:
+    that:
+      - not _remed_windows
+      - ansible_facts.pkg_mgr == 'apt'
+      - _v3_plan.actions | length > 0
+      - _v3_plan.blockers | length == 0
+
+- name: Preparar planes validados
+  ansible.builtin.set_fact:
+    _remed_actions: "{{ _v3_plan.actions }}"
+    _remed_stop: false
+
+- name: Validar acciones generadas, sin aceptar scripts de encuesta
+  ansible.builtin.assert:
+    that:
+      - item.family == 'php'
+      - item.method == 'linux_packages'
+      - item.os_family == ansible_facts.os_family
+      - item.os_version == ansible_facts.distribution_version
+      - item.expected_output is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - item.packages | length > 0
+      - item.probe_argv | first is match('^/')
+      - item.services | length == 0 or remed_allow_service_restart | bool
+  loop: "{{ _remed_actions }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+- name: Ejecutar planes concretos con comprobaciones previas y posteriores
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/action.yml"
+  loop: "{{ _remed_actions }}"
+  loop_control:
+    loop_var: remed_item
+    label: "{{ remed_item.id }}"
+
+- name: Repetir assessment PHP
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/scan.yml"
+  vars:
+    remed_scan_checks: [php]
+
+- name: Clasificar evidencia posterior
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/classify_scan.yml"
+  vars:
+    _validation_slot: php_post_validation
+
+- name: Verificar ejecución sin declarar cierre de CVE
+  ansible.builtin.assert:
+    that:
+      - not _remed_stop
+      - _vuln_raw.status == 'recolectado'
+      - _remed_result.actions | length == _remed_actions | length
+    fail_msg: 'Revisar cambios parciales; no se declara corregido.'

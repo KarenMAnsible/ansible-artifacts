@@ -1,0 +1,33 @@
+---
+- name: V3 Aplicaciones | Recolectar Java para detectar bibliotecas y rutas
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/scan.yml"
+  vars:
+    remed_scan_checks: "{{ [remed_family] if remed_family in ['log4j', 'struts'] else ['log4j', 'struts'] }}"
+  when: remed_family != 'sap'
+
+- name: V3 Aplicaciones | Clasificar bibliotecas
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/classify_scan.yml"
+  when: remed_family != 'sap'
+
+- name: V3 Aplicaciones | Exigir evidencia de reconocimiento
+  ansible.builtin.assert:
+    that: _vuln_raw.status == 'recolectado'
+  when: remed_family != 'sap'
+
+- name: V3 Aplicaciones | Registrar requisito por producto sin sustituir JAR
+  ansible.builtin.set_fact:
+    _v3_plan:
+      host: "{{ inventory_hostname }}"
+      address: "{{ ansible_host }}"
+      family: "{{ remed_family }}"
+      os: "{{ _remed_result.os }}"
+      apply_supported: false
+      next_step: >-
+        {{ {
+        'log4j': 'Identificar aplicación, propietario y versión efectiva. Usar actualización soportada; CloudResetPwdAgent tiene familia propia.',
+        'struts': 'Identificar WAR/EAR, versión, dependencias y migración de configuración. Solicitar entrega validada de la aplicación.',
+        'tomcat': 'El reconocimiento de JAR no certifica Tomcat. Identificar distribución, rama, runtime Java y compatibilidad con aplicación; obtener paquete del proveedor.',
+        'java': 'Identificar cada JVM incluida o empaquetada, proveedor, arquitectura y procesos activos. Validar versión con soporte de la aplicación.',
+        'sap': 'Ejecutar Assessment SAP y validar SAP Security Notes, componente, SID, kernel y soporte con el equipo SAP.'
+        }[remed_family] }}
+      scope: 'Solo planificación; no se descargan instaladores, reemplazan bibliotecas ni reinician servicios.'

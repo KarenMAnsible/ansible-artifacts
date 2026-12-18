@@ -1,0 +1,31 @@
+---
+- name: V3 | Exigir alcance individual y familia explícita
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - ansible_run_tags | default(['all']) == ['all']
+      - ansible_skip_tags | default([]) | length == 0
+      - ansible_play_hosts_all | length == 1
+      - ansible_limit | default('') | trim == inventory_hostname
+      - inventory_hostname in (groups.get('assessment_linux_password', []) + groups.get('assessment_windows_password', []) + groups.get('assessment_linux_key', []))
+      - inventory_hostname not in (groups.get('assessment_pendientes', []) + groups.get('assessment_inactivos', []) + groups.get('assessment_sin_conectividad', []) + groups.get('assessment_migracion', []))
+      - inventory_hostname is not search('(?i)brul(?:u)?art|ansible-viko|alibaba_viko_ecs_ansible|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$')
+      - remed_mode in ['plan', 'apply']
+      - remed_family in ['php', 'windows_update', 'huawei_cloudreset', 'log4j', 'struts', 'tomcat', 'java', 'sap']
+      - remed_access_mode in ['password', 'key']
+    fail_msg: 'Usar alias exacto elegible, sin BRULUART/AAP, familia y modo explícitos. No utilizar tags ni --check.'
+  tags: always
+
+- name: V3 | Exigir autorizaciones para cualquier cambio
+  ansible.builtin.assert:
+    that:
+      - remed_family in ['php', 'windows_update', 'huawei_cloudreset']
+      - remed_change_reference | trim | length >= 4
+      - remed_snapshot_reference | trim | length >= 4
+      - remed_approved_host == inventory_hostname
+      - remed_approved_family == remed_family
+      - remed_approved_plan_sha256 is match('^[a-f0-9]{64}$')
+      - remed_allow_service_restart | bool
+    fail_msg: 'Apply requiere familia implementada, plan aprobado, alias, cambio, snapshot y autorización de reinicio de servicios. Las referencias se validan por operador, no contra la nube.'
+  when: remed_mode == 'apply'
+  tags: always

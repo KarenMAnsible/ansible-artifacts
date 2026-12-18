@@ -1,0 +1,37 @@
+---
+- name: V3 Windows | Instalar únicamente KB seleccionados
+  ansible.windows.win_updates:
+    state: installed
+    category_names: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates]
+    accept_list: "{{ remed_kbs }}"
+    server_selection: default
+    reboot: "{{ remed_allow_reboot | bool }}"
+    reboot_timeout: 3600
+  register: _wu_apply
+
+- name: V3 Windows | Conservar resultado de instalación
+  ansible.builtin.set_fact:
+    _remed_result: "{{ _remed_result | combine({'windows_install': {'updates': _wu_apply.updates | default({}), 'installed': _wu_apply.installed_update_count | default(0), 'failed': _wu_apply.failed_update_count | default(-1), 'reboot_required': _wu_apply.reboot_required | default(false), 'rebooted': _wu_apply.rebooted | default(false)}}) }}"
+    _wu_installed: "{{ _wu_apply.updates | default({}) | dict2items | map(attribute='value') | selectattr('installed', 'equalto', true) | map(attribute='kb') | flatten | map('regex_replace', '^', 'KB') | unique | list }}"
+
+- name: V3 Windows | Exigir instalación de todos los KB solicitados
+  ansible.builtin.assert:
+    that:
+      - _wu_apply.failed_update_count | int == 0
+      - remed_kbs | difference(_wu_installed) | length == 0
+    fail_msg: 'Faltan KB o existe un error; comprobar transacción y posible reinicio.'
+
+- name: V3 Windows | Comprobar actualizaciones restantes si no hay reinicio pendiente
+  ansible.windows.win_updates:
+    state: searched
+    category_names: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates]
+    accept_list: "{{ remed_kbs }}"
+    server_selection: default
+    reboot: false
+  register: _wu_post
+  changed_when: false
+  when: not (_wu_apply.reboot_required | default(false) | bool)
+
+- name: V3 Windows | Registrar validación posterior
+  ansible.builtin.set_fact:
+    _remed_result: "{{ _remed_result | combine({'windows_remaining': _wu_post.updates | default({}), 'post_search_performed': not (_wu_post.skipped | default(false)), 'status': 'pendiente_reinicio' if (_wu_apply.reboot_required | default(false) | bool) else ('pendiente_reassessment' if _wu_post.found_update_count | default(-1) | int == 0 else 'revision_requerida')}) }}"

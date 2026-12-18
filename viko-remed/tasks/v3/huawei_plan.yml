@@ -1,0 +1,23 @@
+---
+- name: V3 Huawei | Validar parámetros del instalador oficial
+  ansible.builtin.assert:
+    that:
+      - huawei_cloudreset_zip_url | default('') is match('^https://[a-z0-9-]+-cloud-reset-pwd[.]obs[.][a-z0-9-]+[.]myhuaweicloud[.]com/(windows|linux/(32|64)|arm/linux/64)/reset_pwd_agent/CloudResetPwdAgent[.]zip$')
+      - (_remed_windows | bool) == ('/windows/' in huawei_cloudreset_zip_url)
+      - remed_huawei_sha256 | default('') is match('^[a-fA-F0-9]{64}$')
+    fail_msg: 'Indique URL oficial de la plataforma y SHA256 publicado, previamente revisado.'
+
+- name: V3 Huawei | Diagnosticar instalación existente
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/agent_diagnostic.yml"
+
+- name: V3 Huawei | Definir plan solo para agentes detectados
+  ansible.builtin.set_fact:
+    _v3_plan:
+      host: "{{ inventory_hostname }}"
+      address: "{{ ansible_host }}"
+      family: huawei_cloudreset
+      os: "{{ _remed_result.os }}"
+      url: "{{ huawei_cloudreset_zip_url }}"
+      sha256: "{{ remed_huawei_sha256 | lower }}"
+      agents: "{{ _remed_result.agent_diagnostic.agents | default([]) | sort(attribute='path') }}"
+      apply_supported: "{{ _remed_result.agent_diagnostic.status == 'evaluado' and _remed_result.agent_diagnostic.agents | default([]) | length > 0 and _remed_result.agent_diagnostic.agents | default([]) | map(attribute='errors') | flatten | length == 0 }}"

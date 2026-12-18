@@ -1,0 +1,60 @@
+---
+- name: V3 | Generar evidencia en el entorno de ejecución
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  block:
+    - name: Crear entrada privada
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: viko-remed-v3-
+      register: _v3_tmp
+
+    - name: Guardar resultado sin variables de conexión
+      ansible.builtin.copy:
+        dest: "{{ _v3_tmp.path }}/resultado.json"
+        mode: '0600'
+        content: "{{ {'hosts': [_remed_result], 'notice': 'Evidencia V3; no certifica cierre de CVE.'} | to_nice_json }}"
+      no_log: true
+
+    - name: Generar TXT y ZIP recuperable desde artifacts
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/scripts/publish_v3.py"
+          - --input
+          - "{{ _v3_tmp.path }}/resultado.json"
+          - --out
+          - "{{ _v3_tmp.path }}/publicados"
+          - --shared-root
+          - "{{ remed_shared_root }}"
+          - --job-id
+          - "{{ awx_job_id | default('manual') | string }}"
+      changed_when: false
+      register: _v3_published
+      no_log: true
+
+    - name: Registrar artifacts
+      ansible.builtin.set_stats:
+        data: "{{ _v3_published.stdout | from_json }}"
+        per_host: false
+        aggregate: false
+      no_log: true
+
+    - name: Mostrar síntesis
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          estado: "{{ _remed_result.status }}"
+          familia: "{{ remed_family }}"
+          plan_sha256: "{{ _remed_result.plan_sha256 | default('no_generado') }}"
+          publicacion: "{{ (_v3_published.stdout | from_json).viko_remediacion_publicacion }}"
+          txt: "{{ (_v3_published.stdout | from_json).viko_remediacion_v3_txt }}"
+  always:
+    - name: Eliminar archivos temporales del entorno
+      ansible.builtin.file:
+        path: "{{ _v3_tmp.path }}"
+        state: absent
+      when: _v3_tmp is defined and _v3_tmp.path is defined

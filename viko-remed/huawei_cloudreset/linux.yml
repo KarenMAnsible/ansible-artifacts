@@ -47,6 +47,14 @@
   register: linux_sha
   changed_when: false
 
+- name: Verificar también SHA256 aprobado en el plan V3
+  ansible.builtin.assert:
+    that:
+      - huawei_cloudreset_expected_sha256 is match('^[a-fA-F0-9]{64}$')
+      - linux_sha.stdout | trim | lower == huawei_cloudreset_expected_sha256 | lower
+    fail_msg: 'El paquete cambió desde la aprobación; no se retiran servicios ni archivos.'
+  when: huawei_cloudreset_expected_sha256 is defined
+
 - name: Linux | Limpiar extracción temporal anterior
   ansible.builtin.file:
     path: '{{ cloudreset_linux_stage }}/extraido'

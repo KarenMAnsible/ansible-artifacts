@@ -1,0 +1,151 @@
+---
+- name: VIKO | Remediación universal V3 - piloto controlado
+  hosts: all:!localhost
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    remed_mode: plan
+    remed_family: php
+    remed_access_mode: password
+    remed_change_reference: ''
+    remed_snapshot_reference: ''
+    remed_approved_host: ''
+    remed_approved_family: ''
+    remed_approved_plan_sha256: ''
+    remed_allow_service_restart: false
+    remed_allow_reboot: false
+    remed_kbs: []
+    remed_huawei_sha256: ''
+    remed_scan_seconds: 180
+    remed_linux_become: true
+    remed_shared_root: /viko-reportes
+    remed_recon_dir: "{{ playbook_dir }}/../viko-recon"
+  pre_tasks:
+    - name: V3 | Validar destino, modo y autorizaciones antes de conectar
+      ansible.builtin.include_tasks:
+        file: tasks/v3/guard.yml
+        apply:
+          tags: always
+      tags: always
+
+  tasks:
+    - name: V3 | Inicializar evidencia
+      ansible.builtin.set_fact:
+        _remed_result:
+          host: "{{ inventory_hostname }}"
+          address: "{{ ansible_host | default(inventory_hostname) }}"
+          family: "{{ remed_family }}"
+          mode: "{{ remed_mode }}"
+          report_utc: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%S+00:00') }}"
+          change_reference: "{{ remed_change_reference }}"
+          snapshot_reference: "{{ remed_snapshot_reference }}"
+          os: sin_identificar
+          status: no_evaluado
+          actions: []
+          reason: Sin evidencia suficiente.
+        _v3_plan: {}
+        _v3_digest: ''
+        _v3_apply_started: false
+
+    - name: V3 | Preparar, calcular plan y aplicar exclusivamente si está aprobado
+      block:
+        - name: V3 | Cargar acceso Vault PASS o KEY
+          ansible.builtin.include_tasks: ../viko-recon/tasks/vault_accesos.yml
+          no_log: true
+
+        - name: V3 | Confirmar acceso y elegibilidad por modo
+          ansible.builtin.assert:
+            that:
+              - _viko_access.mode == remed_access_mode
+              - inventory_hostname in groups.get('assessment_' ~ _viko_access.family ~ '_' ~ _viko_access.mode, [])
+              - _viko_access.family != 'windows' or remed_access_mode == 'password'
+            fail_msg: 'Modo incorrecto para el grupo o Vault; KEY necesita credencial Machine correspondiente.'
+          no_log: true
+
+        - name: V3 | Identificar plataforma
+          ansible.builtin.set_fact:
+            _remed_windows: "{{ _viko_access.family == 'windows' }}"
+            _remed_result: "{{ _remed_result | combine({'address': ansible_host, 'customer': _viko_access.customer}) }}"
+          no_log: true
+
+        - name: V3 | Obtener facts Linux
+          ansible.builtin.setup:
+          register: _v3_linux_setup
+          ignore_unreachable: true
+          when: not _remed_windows
+
+        - name: V3 | Obtener facts Windows
+          ansible.windows.setup:
+          register: _v3_win_setup
+          ignore_unreachable: true
+          when: _remed_windows
+
+        - name: V3 | Validar conectividad y familia
+          ansible.builtin.assert:
+            that:
+              - not (_v3_linux_setup.unreachable | default(false))
+              - not (_v3_win_setup.unreachable | default(false))
+              - ansible_facts.os_family is defined
+              - (ansible_facts.os_family == 'Windows') == (_remed_windows | bool)
+
+        - name: V3 | Registrar plataforma observada
+          ansible.builtin.set_fact:
+            _remed_result: "{{ _remed_result | combine({'os': ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version}) }}"
+
+        - name: V3 | Calcular plan según familia
+          ansible.builtin.include_tasks: "tasks/v3/{{ {'php':'php_plan', 'windows_update':'windows_plan', 'huawei_cloudreset':'huawei_plan'}.get(remed_family, 'application_plan') }}.yml"
+
+        - name: V3 | Vincular el plan al destino y a la aprobación
+          ansible.builtin.set_fact:
+            _v3_digest: "{{ _v3_plan | to_json(sort_keys=true) | hash('sha256') }}"
+
+        - name: V3 | Registrar resultado de planificación
+          ansible.builtin.set_fact:
+            _remed_result: "{{ _remed_result | combine({'plan': _v3_plan, 'plan_sha256': _v3_digest, 'status': 'plan_listo_para_revision' if _v3_plan.apply_supported | bool else 'plan_requiere_revision', 'reason': 'Revisar evidencia y aprobar plan exacto; no implica cierre de CVE.'}) }}"
+
+        - name: V3 | Mostrar huella y decisión del plan
+          ansible.builtin.debug:
+            msg:
+              host: "{{ inventory_hostname }}"
+              familia: "{{ remed_family }}"
+              plan_sha256: "{{ _v3_digest }}"
+              apply_supported: "{{ _v3_plan.apply_supported }}"
+
+        - name: V3 | Verificar plan aprobado, sin cambios entre plan y apply
+          ansible.builtin.assert:
+            that:
+              - _v3_plan.apply_supported | bool
+              - _v3_digest == remed_approved_plan_sha256
+            fail_msg: 'No se autorizó este plan exacto o los candidatos cambiaron; ejecutar plan otra vez.'
+          when: remed_mode == 'apply'
+
+        - name: V3 | Marcar inicio de intervención
+          ansible.builtin.set_fact:
+            _v3_apply_started: true
+            _remed_result: "{{ _remed_result | combine({'status': 'intervencion_iniciada', 'reason': 'Puede haber cambios parciales; no hay rollback automático.'}) }}"
+          when: remed_mode == 'apply'
+
+        - name: V3 | Ejecutar exclusivamente método implementado
+          ansible.builtin.include_tasks: "tasks/v3/{{ {'windows_update': 'windows_apply', 'huawei_cloudreset': 'huawei_apply', 'php': 'php_apply'}[remed_family] }}.yml"
+          when: remed_mode == 'apply'
+
+        - name: V3 | Cerrar intervención con verificación pendiente
+          ansible.builtin.set_fact:
+            _remed_result: "{{ _remed_result | combine({'status': 'pendiente_reassessment', 'reason': 'Transacción y comprobaciones técnicas realizadas; validar servicios, cobertura, CVE y aplicación.'}) }}"
+          when:
+            - remed_mode == 'apply'
+            - _remed_result.status == 'intervencion_iniciada'
+      rescue:
+        - name: V3 | Registrar bloqueo o fallo
+          ansible.builtin.set_fact:
+            _remed_result: "{{ _remed_result | combine({'status': 'fallo_revision_requerida' if _v3_apply_started else 'bloqueado', 'reason': 'Revisar evento AAP; no se certifica remediación ni rollback.', 'failed_task': ansible_failed_task.name | default('sin_dato')}) }}"
+      always:
+        - name: V3 | Publicar evidencia
+          ansible.builtin.include_tasks: tasks/v3/publish.yml
+
+    - name: V3 | Marcar fallos después de publicar
+      ansible.builtin.assert:
+        that:
+          - _remed_result.status not in ['bloqueado', 'no_evaluado', 'fallo_revision_requerida', 'revision_requerida', 'intervencion_iniciada']
+        fail_msg: 'Revisar evidencia V3. No se declara corrección.'

@@ -1,0 +1,58 @@
+---
+- name: V3 Windows | Exigir KB y sistema compatible
+  ansible.builtin.assert:
+    that:
+      - _remed_windows | bool
+      - remed_kbs is sequence and remed_kbs is not string and remed_kbs is not mapping
+      - remed_kbs | length > 0
+      - remed_kbs | length <= 20
+      - remed_kbs | reject('match', '^KB[0-9]{6,9}$') | list | length == 0
+      - remed_kbs | unique | length == remed_kbs | length
+    fail_msg: 'Seleccione los KB exactos aprobados para el SO, no títulos ni comodines.'
+
+- name: V3 Windows | Consultar KB en fuente Windows Update configurada
+  ansible.windows.win_updates:
+    state: searched
+    category_names: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates]
+    accept_list: "{{ remed_kbs }}"
+    server_selection: default
+    reboot: false
+  register: _wu_pre
+  changed_when: false
+
+- name: V3 Windows | Verificar candidatos y espacio
+  ansible.windows.win_shell: |
+    $ErrorActionPreference = 'Stop'
+    $drive = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
+    if (-not $drive -or -not $drive.Size) { throw 'No se puede verificar el disco del sistema' }
+    [pscustomobject]@{free_bytes=[int64]$drive.FreeSpace;used_pct=[math]::Round(100*(1-$drive.FreeSpace/$drive.Size),2)} | ConvertTo-Json -Compress
+  register: _wu_disk
+  changed_when: false
+
+- name: V3 Windows | Conservar coincidencias exactas
+  ansible.builtin.set_fact:
+    _wu_matched: "{{ _wu_pre.updates | default({}) | dict2items | map(attribute='value.kb') | flatten | map('regex_replace', '^', 'KB') | unique | sort | list }}"
+    _wu_candidates: []
+    _wu_unexpected: []
+
+- name: V3 Windows | Registrar identidad estable de cada actualización
+  ansible.builtin.set_fact:
+    _wu_candidates: "{{ _wu_candidates + [{'id': item.key, 'title': item.value.title, 'kb': item.value.kb | sort}] }}"
+    _wu_unexpected: "{{ _wu_unexpected + ([item.key] if (item.value.kb | map('regex_replace', '^', 'KB') | list | intersect(remed_kbs) | length == 0) else []) }}"
+  loop: "{{ _wu_pre.updates | default({}) | dict2items | sort(attribute='key') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: V3 Windows | Preparar plan y evitar instalación parcial no aprobada
+  ansible.builtin.set_fact:
+    _v3_plan:
+      host: "{{ inventory_hostname }}"
+      address: "{{ ansible_host }}"
+      family: windows_update
+      os: "{{ _remed_result.os }}"
+      requested_kbs: "{{ remed_kbs | sort }}"
+      candidates: "{{ _wu_candidates }}"
+      missing_kbs: "{{ remed_kbs | difference(_wu_matched) | sort }}"
+      unexpected_updates: "{{ _wu_unexpected }}"
+      apply_supported: "{{ _wu_unexpected | length == 0 and remed_kbs | difference(_wu_matched) | length == 0 and _wu_pre.found_update_count | int > 0 and not (_wu_pre.reboot_required | default(false) | bool) and (_wu_disk.stdout | from_json).free_bytes | int >= 5368709120 and (_wu_disk.stdout | from_json).used_pct | float < 95 }}"
+    _remed_result: "{{ _remed_result | combine({'disk_pre': _wu_disk.stdout | from_json, 'reboot_pre': _wu_pre.reboot_required | default(false)}) }}"

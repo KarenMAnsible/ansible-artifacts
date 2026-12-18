@@ -1,0 +1,62 @@
+---
+- name: V3 PHP | Inventariar contra catálogo vigente
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/scan.yml"
+  vars:
+    remed_scan_checks: [php]
+
+- name: V3 PHP | Clasificar evidencia
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/classify_scan.yml"
+
+- name: V3 PHP | Comprobar recolección
+  ansible.builtin.assert:
+    that: _vuln_raw.status == 'recolectado'
+
+- name: V3 PHP | Definir resultado de planificación inicial
+  ansible.builtin.set_fact:
+    _php_v3:
+      actions: []
+      blockers: ['PHP Windows exige paquete y compatibilidad del proveedor; usar procedimiento validado por instalación.']
+      checked: []
+
+- name: V3 PHP | Calcular plan de paquetes Linux sin refrescar índices
+  when: not _remed_windows
+  block:
+    - name: Consultar servicios existentes
+      ansible.builtin.service_facts:
+      become: true
+    - name: Preparar configuración sin secretos
+      ansible.builtin.set_fact:
+        _php_v3_config:
+          manager: "{{ ansible_facts.pkg_mgr }}"
+          os_family: "{{ ansible_facts.os_family }}"
+          os_version: "{{ ansible_facts.distribution_version }}"
+          observations: "{{ _vuln_raw.observations | default([]) | selectattr('component', 'equalto', 'php') | list }}"
+          services: "{{ ansible_facts.services }}"
+          packages: []
+          rules: "{{ (lookup('file', remed_recon_dir ~ '/scripts/rules.json') | from_json).rules }}"
+    - name: Calcular versiones concretas del repositorio local
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/scripts/php_autoplan_v3.py {{ _php_v3_config | to_json | b64encode | quote }}"
+        executable: "{{ ansible_facts.python.executable }}"
+      become: true
+      register: _php_v3_raw
+      changed_when: false
+      timeout: 210
+      no_log: true
+    - name: Interpretar plan
+      ansible.builtin.set_fact:
+        _php_v3: "{{ (_php_v3_raw.stdout | regex_findall('VIKO_PHP_PLAN:([^\r\n]+)') | last) | from_json }}"
+
+- name: V3 PHP | Registrar plan y límites
+  ansible.builtin.set_fact:
+    _v3_plan:
+      host: "{{ inventory_hostname }}"
+      address: "{{ ansible_host }}"
+      family: php
+      os: "{{ _remed_result.os }}"
+      catalog_sha256: "{{ lookup('file', remed_recon_dir ~ '/scripts/rules.json') | hash('sha256') }}"
+      actions: "{{ _php_v3.actions }}"
+      blockers: "{{ _php_v3.blockers }}"
+      checked: "{{ _php_v3.checked }}"
+      coverage_php: "{{ _vuln_raw.coverage.families.php.status | default('no_evaluado') }}"
+      apply_supported: "{{ not _remed_windows and ansible_facts.pkg_mgr == 'apt' and _php_v3.actions | length > 0 and _php_v3.blockers | length == 0 and _vuln_raw.coverage.families.php.status | default('no_evaluado') in ['completado_en_fuentes', 'completado_en_rutas'] }}"

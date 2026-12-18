@@ -1,0 +1,43 @@
+---
+- name: V3 Huawei | Reutilizar instalador validado de Windows
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/huawei_cloudreset/windows.yml"
+  vars:
+    cloudreset_win_stage: 'C:\Windows\Temp\VIKO-CloudReset'
+    huawei_cloudreset_exigir_running: false
+    huawei_cloudreset_expected_sha256: "{{ remed_huawei_sha256 }}"
+  when: _remed_windows
+
+- name: V3 Huawei | Reutilizar instalador validado de Linux
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/huawei_cloudreset/linux.yml"
+    apply:
+      become: true
+  vars:
+    cloudreset_linux_stage: /var/tmp/viko-cloudreset
+    huawei_cloudreset_exigir_running: false
+    huawei_cloudreset_expected_sha256: "{{ remed_huawei_sha256 }}"
+  when: not _remed_windows
+
+- name: V3 Huawei | Conservar estado de servicio y verificaciones
+  ansible.builtin.set_fact:
+    _remed_result: >-
+      {{ _remed_result | combine({'huawei_result': {
+          'sha256': (win_sha.stdout if _remed_windows else linux_sha.stdout) | trim,
+          'service': win_final.results[0].services[0].state if _remed_windows else ('Running' if 'STATE=Running' in linux_auditoria.stdout_lines else 'Stopped'),
+          'checks': (win_auditoria.stdout | from_json) if _remed_windows else linux_auditoria.stdout_lines
+      }}) }}
+
+- name: V3 Huawei | Repetir reconocimiento Log4j
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/scan.yml"
+  vars:
+    remed_scan_checks: [log4j]
+
+- name: V3 Huawei | Conservar clasificación posterior
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/classify_scan.yml"
+  vars:
+    _validation_slot: log4j_post_validation
+
+- name: V3 Huawei | Exigir evidencia posterior
+  ansible.builtin.assert:
+    that: _vuln_raw.status == 'recolectado'
+    fail_msg: 'No se ha comprobado el reconocimiento posterior; revisar agente y servicios.'
