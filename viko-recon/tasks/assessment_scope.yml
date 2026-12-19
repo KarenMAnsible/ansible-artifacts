@@ -31,7 +31,7 @@
         that:
           - _viko_scope_temporary | unique(case_sensitive=true) | list | length == _viko_scope_temporary | length
           - ansible_play_hosts_all | length > 0
-          - ansible_play_hosts_all | select('search', '(?i)ansible-viko|^alibaba_viko_ecs_ansible$|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$') | list | length == 0
+          - ansible_play_hosts_all | select('search', '(?i)ansible-viko|^alibaba_viko_ecs_ansible$|^localhost$|^gcp_sin_definir_|^gcp_vikor?_fer_sap2$') | list | length == 0
           - ansible_play_hosts_all | intersect(_viko_scope_temporary) | length == 0
           - >-
             ansible_play_hosts_all | intersect(

@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 import yaml
 
-BLOCK = re.compile(r'ansible-viko|^alibaba_viko_ecs_ansible$|^localhost$|^gcp_sin_definir_|^gcp_vikor_fer_sap2$', re.I)
+BLOCK = re.compile(r'ansible-viko|^alibaba_viko_ecs_ansible$|^localhost$|^gcp_sin_definir_|^gcp_vikor?_fer_sap2$', re.I)
 GROUPS = ('assessment_windows_password', 'assessment_linux_password', 'assessment_linux_key')
 CATEGORIES = ('inactivos', 'sin_conectividad', 'migracion')
 EXCLUDED = ('assessment_pendientes',) + tuple('assessment_' + key for key in CATEGORIES)
