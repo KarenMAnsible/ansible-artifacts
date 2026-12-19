@@ -1,0 +1,31 @@
+---
+- name: SAP Linux | evidencia Shell acotada
+  ansible.builtin.raw: |
+    command -v timeout >/dev/null 2>&1 || exit 5
+    command -v bash >/dev/null 2>&1 || exit 5
+    timeout -k 5 {{ sap_scan_seconds | int }} bash -s -- {{ sap_extra_linux_roots | map('quote') | join(' ') }} <<'VIKO_SAP_SH'
+    {{ lookup('ansible.builtin.file', playbook_dir ~ '/scripts/collect_sap_linux_legacy.sh') }}
+    VIKO_SAP_SH
+  register: _sap_legacy
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  timeout: "{{ (sap_scan_seconds | int) + 45 }}"
+  no_log: true
+- name: SAP Linux | procesar evidencia Shell en AAP
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/scripts/parse_sap_linux_legacy.py"
+    stdin: "{{ {'stdout': _sap_legacy.stdout | default(''), 'rc': _sap_legacy.rc | default(-1), 'unreachable': _sap_legacy.unreachable | default(false)} | to_json }}"
+  delegate_to: localhost
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  become: false
+  register: _sap_legacy_parsed
+  changed_when: false
+  no_log: true
+- ansible.builtin.set_fact:
+    _sap_result: "{{ _sap_legacy_parsed.stdout | from_json }}"
+  no_log: true

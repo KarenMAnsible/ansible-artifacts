@@ -33,7 +33,7 @@
 
 - name: Recolectar evidencia Linux
   ansible.builtin.raw: |
-    {{ (_vuln_python.stdout | regex_findall('VIKO_PY=([^\r\n]+)') | first) | quote }} -B - {{ _vuln_config | to_json | b64encode | quote }} <<'VIKO_RECON_PY'
+    {{ (_vuln_python.stdout | regex_findall('VIKO_PY=([^\\r\\n]+)') | first) | quote }} -B - {{ _vuln_config | to_json | b64encode | quote }} <<'VIKO_RECON_PY'
     {{ lookup('ansible.builtin.file', playbook_dir ~ '/scripts/collect_linux.py') }}
     VIKO_RECON_PY
   register: _vuln_collector
@@ -58,18 +58,38 @@
   when:
     - not (_vuln_collector.skipped | default(false))
 
-- name: Incorporar evidencia válida Linux
-  ansible.builtin.set_fact:
-    _vuln_raw: "{{ (_vuln_collector.stdout | regex_findall('VIKO_VULN_JSON:([^\r\n]+)') | last) | from_json }}"
-  no_log: true
+- name: Validar JSON del recolector sin interrumpir fallback
   when:
     - not (_vuln_collector.skipped | default(false))
     - not (_vuln_collector.unreachable | default(false))
-    - _vuln_collector.stdout | default('') | regex_search('VIKO_VULN_JSON:') is not none
+    - _vuln_collector.rc | default(-1) | int == 0
+    - _vuln_collector.stdout | default('') is search('VIKO_VULN_JSON:')
+  block:
+    - ansible.builtin.set_fact:
+        _vuln_candidate: "{{ (_vuln_collector.stdout | regex_findall('VIKO_VULN_JSON:([^\\r\\n]+)') | last) | from_json }}"
+      no_log: true
+    - ansible.builtin.assert:
+        that:
+          - _vuln_candidate is mapping
+          - _vuln_candidate.status is defined
+          - _vuln_candidate.observations is defined
+          - _vuln_candidate.observations is sequence
+      no_log: true
+    - ansible.builtin.set_fact:
+        _vuln_raw: "{{ _vuln_candidate }}"
+      no_log: true
+  rescue:
+    - ansible.builtin.set_fact:
+        _vuln_raw:
+          status: no_evaluado
+          platform: linux
+          reason: JSON del recolector invalido
+          observations: []
+          errors: []
 
-- name: Activar recolector alternativo sin Python
+- name: Activar alternativa Shell ante fallo recuperable
   ansible.builtin.include_tasks: tasks/linux_legacy.yml
   when:
     - not (_vuln_python.unreachable | default(false))
-    - (_vuln_python.rc | default(-1) | int) in [3, 4]
-    - _vuln_config.checks == ['log4j']
+    - not (_vuln_collector.unreachable | default(false))
+    - _vuln_raw.status == 'no_evaluado'

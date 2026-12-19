@@ -33,6 +33,16 @@ done
 excludes=("$@")
 
 emit HOST "$(hostname)"
+if command -v rpm >/dev/null 2>&1; then
+    timeout 15 rpm -qa --qf '%{NAME}\t%{VERSION}\n' 2>/dev/null | while IFS=$'\t' read -r name version; do
+        case "$name" in php|php[0-9]*|php-*|java-*-openjdk*|jdk*|jre*) emit PACKAGE "$name" "$version";; esac
+    done
+elif command -v dpkg-query >/dev/null 2>&1; then
+    timeout 15 dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null | while IFS=$'\t' read -r name version status; do
+        [ "$status" = 'install ok installed' ] || continue
+        case "$name" in php|php[0-9]*|php-*|openjdk-*|default-jre*|default-jdk*) emit PACKAGE "$name" "$version";; esac
+    done
+fi
 
 scan_paths() {
     for root in "${roots[@]}"; do
@@ -140,6 +150,12 @@ scan_paths | (
             emit LOG4J1 "$path"
         fi
 
+        if grep -qE '(^|/)org/apache/struts2/dispatcher/Dispatcher\.class$' <<< "$entries"; then
+            emit STRUTS "$path"
+        fi
+        if grep -qE '(^|/)org/apache/catalina/util/ServerInfo\.properties$' <<< "$entries"; then
+            emit TOMCAT "$path"
+        fi
         if grep -qiE '\.(jar|war|ear|zip)$' <<< "$entries"; then
             emit ERROR "$path" "contenido_anidado_pendiente"
         fi

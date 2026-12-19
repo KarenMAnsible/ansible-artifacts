@@ -44,7 +44,18 @@ for line in data.get("stdout", "").splitlines():
         errors.append({"location": path, "reason": value})
         if kind == "LIMIT":
             exhausted = True
+    elif kind in ("STRUTS", "TOMCAT", "PACKAGE"):
+        component = {"STRUTS": "struts2-core", "TOMCAT": "tomcat"}.get(kind)
+        if kind == "PACKAGE":
+            component = "php" if path.startswith("php") else "java"
+        family = "struts" if component == "struts2-core" else component
+        if family in config.get("checks", ["log4j"]) and len(observations) < int(config.get("max_observations", 2000)):
+            observations.append({"component": component, "path": "package:" + path if kind == "PACKAGE" else path,
+                                 "version": "", "version_source": "package_db" if kind == "PACKAGE" else "embedded_classes",
+                                 "package_version": value if kind == "PACKAGE" else "", "package": path if kind == "PACKAGE" else ""})
     elif kind in ("CORE", "LOG4J1"):
+        if "log4j" not in config.get("checks", ["log4j"]):
+            continue
         component = "log4j-core" if kind == "CORE" else "log4j1"
         key = (component, path)
 
@@ -74,6 +85,8 @@ if rc != 0:
 
 collected = bool(scanned or completed or observations) and not data.get("unreachable", False)
 coverage = "parcial" if collected else "no_evaluado"
+if data.get("unreachable", False):
+    observations = []
 
 result = {
     "schema_version": 1,
@@ -91,10 +104,10 @@ result = {
     "coverage": {
         "file_search": coverage,
         "families": {
-            "log4j": {
-                "status": coverage,
-                "sources": ["Shell RAW y metadatos ZIP"]
-            }
+            family: {
+                "status": ("parcial" if (scanned or completed) and collected else "no_evaluado") if family in ("log4j", "struts", "tomcat") else ("parcial" if any(o["component"] == family for o in observations) else "no_evaluado"),
+                "sources": ["Shell RAW; evidencia limitada"]
+            } for family in config.get("checks", ["log4j"])
         },
         "roots_requested": config.get("linux_roots", []),
         "roots_completed": completed,
@@ -109,7 +122,7 @@ result = {
         "limitations": [
             "Recolector alternativo sin Python.",
             "Contenido anidado no inspeccionado recursivamente.",
-            "Solo archivos comprimidos en rutas configuradas.",
+            "Archivos comprimidos y paquetes seleccionados; versiones de paquetes no equivalen a versiones upstream.",
             "No se recorren otros montajes ni enlaces simbolicos."
         ]
     }
