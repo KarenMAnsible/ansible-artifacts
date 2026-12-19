@@ -71,6 +71,8 @@ class API:
 
     def endpoint(self,name):
         path=self.root.get(name)
+        if name=='inventories' and not isinstance(path,str):
+            path=self.root.get('inventory')
         if not isinstance(path,str):raise APIError('Controller no anuncia recurso '+name)
         self.url(path)
         return path
