@@ -1,9 +1,12 @@
 ---
+- name: Conservar motivo de activacion Shell
+  ansible.builtin.set_fact:
+    _viko_fallback_reason: "{{ _sap_result.reason | default('sin detalle') }}"
 - name: SAP Linux | evidencia Shell acotada
   ansible.builtin.raw: |
     command -v timeout >/dev/null 2>&1 || exit 5
     command -v bash >/dev/null 2>&1 || exit 5
-    timeout -k 5 {{ sap_scan_seconds | int }} bash -s -- {{ sap_extra_linux_roots | map('quote') | join(' ') }} <<'VIKO_SAP_SH'
+    timeout -k 5 {{ sap_scan_seconds | int }} bash -s -- {{ (sap_query_versions | bool) | ternary('true', 'false') }} {{ sap_extra_linux_roots | map('quote') | join(' ') }} <<'VIKO_SAP_SH'
     {{ lookup('ansible.builtin.file', playbook_dir ~ '/scripts/collect_sap_linux_legacy.sh') }}
     VIKO_SAP_SH
   register: _sap_legacy
@@ -27,5 +30,5 @@
   changed_when: false
   no_log: true
 - ansible.builtin.set_fact:
-    _sap_result: "{{ _sap_legacy_parsed.stdout | from_json }}"
+    _sap_result: "{{ _sap_legacy_parsed.stdout | from_json | combine({'diagnostics': {'fallback_reason': _viko_fallback_reason}}) }}"
   no_log: true

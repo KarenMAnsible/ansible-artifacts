@@ -353,7 +353,9 @@ def build_report(payload):
                 state = 'no_evaluado' if not available else 'no_detectado_en_rutas_revisadas'
                 if available:
                     scope = family_coverage(coverage, rule['family'])
-                    if scope == 'completado_en_fuentes':
+                    if scope == 'no_evaluado':
+                        state = 'no_evaluado'
+                    elif scope == 'completado_en_fuentes':
                         state = 'no_detectado_en_fuentes_consultadas'
                     elif scope != 'completado_en_rutas':
                         state = 'no_detectado_busqueda_parcial'

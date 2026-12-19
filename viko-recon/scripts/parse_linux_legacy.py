@@ -44,6 +44,13 @@ for line in data.get("stdout", "").splitlines():
         errors.append({"location": path, "reason": value})
         if kind == "LIMIT":
             exhausted = True
+    elif kind in ("PHP_RUNTIME", "JAVA_RUNTIME"):
+        family = "php" if kind == "PHP_RUNTIME" else "java"
+        if family in config.get("checks", ["log4j"]) and len(observations) < int(config.get("max_observations", 2000)):
+            observations.append({"component": family, "path": path,
+                                 "version": value if family == "php" and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) else "",
+                                 "version_source": "runtime_cli" if family == "php" else "runtime_version_hint",
+                                 "java_version_hint": value if family == "java" else ""})
     elif kind in ("STRUTS", "TOMCAT", "PACKAGE"):
         component = {"STRUTS": "struts2-core", "TOMCAT": "tomcat"}.get(kind)
         if kind == "PACKAGE":
@@ -51,7 +58,7 @@ for line in data.get("stdout", "").splitlines():
         family = "struts" if component == "struts2-core" else component
         if family in config.get("checks", ["log4j"]) and len(observations) < int(config.get("max_observations", 2000)):
             observations.append({"component": component, "path": "package:" + path if kind == "PACKAGE" else path,
-                                 "version": "", "version_source": "package_db" if kind == "PACKAGE" else "embedded_classes",
+                                 "version": value if kind != "PACKAGE" and re.fullmatch(r"[0-9][A-Za-z0-9._+-]{0,79}", value) else "", "version_source": "package_db" if kind == "PACKAGE" else ("maven_pom" if kind == "STRUTS" else "catalina_serverinfo") if re.fullmatch(r"[0-9][A-Za-z0-9._+-]{0,79}", value) else "embedded_classes",
                                  "package_version": value if kind == "PACKAGE" else "", "package": path if kind == "PACKAGE" else ""})
     elif kind in ("CORE", "LOG4J1"):
         if "log4j" not in config.get("checks", ["log4j"]):
@@ -90,7 +97,7 @@ if data.get("unreachable", False):
 
 result = {
     "schema_version": 1,
-    "collector_version": "1.7-legacy",
+    "collector_version": "1.8-legacy",
     "status": "recolectado" if collected else "no_evaluado",
     "reason": "" if collected else "Recolector alternativo sin evidencia",
     "platform": "linux",

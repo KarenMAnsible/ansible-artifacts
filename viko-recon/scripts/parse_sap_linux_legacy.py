@@ -1,4 +1,4 @@
-import base64, json, sys, os
+import base64, json, sys, os, re
 
 def parse(data):
     obs, roots = [], []
@@ -9,9 +9,23 @@ def parse(data):
         except (ValueError, UnicodeError): continue
         kind=fields[1]
         if kind=='ROOT': roots.append({'path':value,'status':'encontrado'})
+        elif kind == 'VERSION' and len(obs)<1500:
+            parts=value.split('|',2)
+            if len(parts)!=3 or ',' not in parts[2]: continue
+            sid,nr,line=parts
+            path,version=line.split(',',1); path=path.strip(); name=os.path.basename(path).lower()
+            if not re.fullmatch(r'[A-Z][A-Z0-9]{2}',sid) or not re.fullmatch(r'[0-9]{2}',nr): continue
+            if name not in ('disp+work','icman','gwrd','sapwebdisp','sapftp','sapxpg','saprouter','sapstartsrv','hdbindexserver','hdbnameserver','hdbdaemon'): continue
+            item=dict(name=name,path=path,source='sapcontrol_GetVersionInfo',version_text=version.strip()[:300],sid=sid,instance=nr)
+            if item not in obs: obs.append(item)
         elif kind in ('PROCESS','FILE') and len(obs)<1500:
             item=dict(name=os.path.basename(value),path=value if kind=='FILE' else '',source='archivo' if kind=='FILE' else 'proceso',version_text='',sid='',instance='')
+            if kind == 'FILE' and item['name'] in ('hdbindexserver','hdbnameserver','hdbdaemon'):
+                m = re.search(r'/HDB_(\d+\.\d{2}\.\d{3}\.\d{2}\.\d+)(?:_[a-fA-F0-9]+)?/', value)
+                if m:
+                    item['version_text'] = m.group(1)
+                    item['source'] = 'ruta_instalacion_no_verificada'
             if item not in obs: obs.append(item)
     ok=bool(obs or roots) and not data.get('unreachable',False)
-    return dict(platform='linux',status='parcial' if ok else 'no_evaluado',reason='Shell RAW: inventario limitado, sin versiones ni nivel de parche',observations=obs if ok else [],roots=roots,errors=['cobertura_shell_limitada','codigo_salida_'+str(data.get('rc',-1))])
+    return dict(platform='linux',status='parcial' if ok else 'no_evaluado',reason='Shell RAW: inventario limitado, versiones de ruta no verificadas; sin nivel de parche confirmado',observations=obs if ok else [],roots=roots,errors=['cobertura_shell_limitada','codigo_salida_'+str(data.get('rc',-1))])
 if __name__=='__main__': print(json.dumps(parse(json.load(sys.stdin))))

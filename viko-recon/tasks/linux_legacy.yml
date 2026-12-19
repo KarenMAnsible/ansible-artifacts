@@ -1,4 +1,7 @@
 ---
+- name: Conservar motivo de activacion Shell
+  ansible.builtin.set_fact:
+    _viko_fallback_reason: "{{ _vuln_raw.reason | default('sin detalle') }}"
 - name: Recolectar Log4j sin Python remoto
   ansible.builtin.raw: |
     command -v timeout >/dev/null 2>&1 || exit 5
@@ -31,5 +34,5 @@
 
 - name: Incorporar evidencia alternativa Linux
   ansible.builtin.set_fact:
-    _vuln_raw: "{{ _vuln_legacy_parsed.stdout | from_json }}"
+    _vuln_raw: "{{ _vuln_legacy_parsed.stdout | from_json | combine({'diagnostics': {'fallback_reason': _viko_fallback_reason}}) }}"
   no_log: true

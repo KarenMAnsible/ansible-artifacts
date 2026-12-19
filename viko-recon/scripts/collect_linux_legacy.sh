@@ -33,6 +33,15 @@ done
 excludes=("$@")
 
 emit HOST "$(hostname)"
+# Query only the runtime binaries resolved in PATH; no application startup.
+if command -v php >/dev/null 2>&1; then
+    v=$(timeout 5 php -n -v 2>/dev/null | head -n 1)
+    [[ "$v" =~ ^PHP[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+) ]] && emit PHP_RUNTIME "$(command -v php)" "${BASH_REMATCH[1]}"
+fi
+if command -v java >/dev/null 2>&1; then
+    v=$(timeout 5 java -version 2>&1 | head -n 1)
+    [ -n "$v" ] && emit JAVA_RUNTIME "$(command -v java)" "$v"
+fi
 if command -v rpm >/dev/null 2>&1; then
     timeout 15 rpm -qa --qf '%{NAME}\t%{VERSION}\n' 2>/dev/null | while IFS=$'\t' read -r name version; do
         case "$name" in php|php[0-9]*|php-*|java-*-openjdk*|jdk*|jre*) emit PACKAGE "$name" "$version";; esac
@@ -151,10 +160,23 @@ scan_paths | (
         fi
 
         if grep -qE '(^|/)org/apache/struts2/dispatcher/Dispatcher\.class$' <<< "$entries"; then
-            emit STRUTS "$path"
+            version=""
+            pom='META-INF/maven/org.apache.struts/struts2-core/pom.properties'
+            if grep -Fxq "$pom" <<< "$entries"; then
+                props=$(timeout 5 unzip -p "$path" "$pom" </dev/null 2>/dev/null | head -c 16385)
+                if [ "$?" -eq 0 ] && [ "${#props}" -le 16384 ] && grep -Fxq 'groupId=org.apache.struts' <<< "$props" && grep -Fxq 'artifactId=struts2-core' <<< "$props"; then
+                    version=$(awk -F= '$1=="version"{print $2;exit}' <<< "$props")
+                fi
+            fi
+            emit STRUTS "$path" "$version"
         fi
         if grep -qE '(^|/)org/apache/catalina/util/ServerInfo\.properties$' <<< "$entries"; then
-            emit TOMCAT "$path"
+            version=""
+            props=$(timeout 5 unzip -p "$path" 'org/apache/catalina/util/ServerInfo.properties' </dev/null 2>/dev/null | head -c 16385)
+            if [ "$?" -eq 0 ] && [ "${#props}" -le 16384 ]; then
+                version=$(awk -F= '$1=="server.number"{print $2;exit}' <<< "$props")
+            fi
+            emit TOMCAT "$path" "$version"
         fi
         if grep -qiE '\.(jar|war|ear|zip)$' <<< "$entries"; then
             emit ERROR "$path" "contenido_anidado_pendiente"
