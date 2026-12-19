@@ -16,7 +16,7 @@ from assessment_scope import BLOCK, GROUPS, EXCLUDED, read_exceptions, validate_
 from planificar_workflow_assessment import plan
 
 POLICY = {'inactivos':['tag_dev', 'tag_pro', 'enable004'], 'sin_conectividad':['rackware'], 'migracion':['moving1']}
-PERMANENT = ['alibaba_viko_ecs_ansible','ansible-viko','localhost','gcp_sin_definir_x','gcp_vikor_fer_sap2','gcp_viko_fer_sap2']
+PERMANENT = ['alibaba_viko_ecs_ansible','ansible-viko','localhost','gcp_sin_definir_x','gcp_vikor_fer_sap2']
 ALLOWED = ['bruluart_windows','bruluart_linux','bruluart_key','alibaba_other']
 PLAYBOOKS = ['reconocimiento_universal.yml','assessment_sap_vault.yml','assessment_cve_2026_142748_windows.yml']
 
