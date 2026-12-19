@@ -1,0 +1,62 @@
+---
+- name: VIKO | Consolidar únicamente la campaña AAP actual
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Exigir contexto real de workflow y manifiesto
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - awx_workflow_job_id is defined
+          - awx_job_id is defined
+          - awx_job_template_id is defined
+          - viko_campaign_nodes is defined
+          - viko_campaign_recon_id is defined
+          - viko_campaign_inventory_id is defined
+          - viko_campaign_nodes is sequence
+          - viko_campaign_nodes is not string
+          - viko_campaign_nodes | length > 0
+          - lookup('ansible.builtin.env', 'VIKO_AAP_TOKEN') | length > 0
+          - lookup('ansible.builtin.env', 'VIKO_AAP_URL') | length > 0
+        fail_msg: 'Solo consolidación desde un nodo de workflow con credencial API de lectura.'
+      no_log: true
+    - name: Generar Excel corporativo y manifiesto de campaña
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/scripts/consolidar_campana.py"
+          - --workflow-id
+          - "{{ awx_workflow_job_id | string }}"
+          - --job-id
+          - "{{ awx_job_id | string }}"
+          - --template-id
+          - "{{ awx_job_template_id | string }}"
+          - --recon-id
+          - "{{ viko_campaign_recon_id | string }}"
+          - --inventory-id
+          - "{{ viko_campaign_inventory_id | string }}"
+          - --logo
+          - "{{ playbook_dir }}/assets/viko_logo.png"
+        stdin: "{{ viko_campaign_nodes | to_json }}"
+      register: _campaign
+      changed_when: _campaign.rc in [0, 2]
+      failed_when: _campaign.rc not in [0, 2]
+      no_log: true
+    - name: Publicar ubicación y estado de campaña
+      ansible.builtin.set_stats:
+        data:
+          viko_campaign: "{{ _campaign.stdout | from_json }}"
+        per_host: false
+        aggregate: false
+    - name: Mostrar ubicación del resultado
+      ansible.builtin.debug:
+        msg: "{{ _campaign.stdout | from_json }}"
+    - name: Señalar campaña con fallos o evidencia ausente
+      ansible.builtin.assert:
+        that: _campaign.rc == 0
+        fail_msg: 'Campaña con incidencias: Excel y manifiesto guardados; revisar nodos antes de cerrar.'
