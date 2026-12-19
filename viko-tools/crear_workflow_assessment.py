@@ -182,7 +182,7 @@ class Builder:
                 'vuln_fail_no_evidence':True}
             specs[n['identifier']]=(dict(identifier=n['identifier'],unified_job_template=jt['id'],limit=n['limit'],
                                          extra_data=ev,all_parents_must_converge=False),
-                                    [v]+([creds[n['machine']]] if n['machine'] else []))
+                                    ([creds[n['machine']]] if n['machine'] else []))
         cev={'viko_campaign_nodes':manifest,'viko_campaign_recon_id':jt['id'],'viko_campaign_inventory_id':inv['id']}
         def cspec(ctid):
             return dict(identifier='viko-consolidacion',unified_job_template=ctid,extra_data=cev,all_parents_must_converge=True)

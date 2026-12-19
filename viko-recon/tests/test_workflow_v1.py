@@ -119,8 +119,12 @@ class GraphTests(unittest.TestCase):
         for x in nodes:
             got={r['id'] for r in f.listing(f.related(x,'credentials'))}
             if x['identifier']=='viko-consolidacion':self.assertTrue(x['all_parents_must_converge']);self.assertEqual(got,set())
-            elif x['identifier'].startswith('viko-lin-key'):self.assertEqual(got,{20,21})
-            else:self.assertEqual(got,{20})
+            elif x['identifier'].startswith('viko-lin-key'):self.assertEqual(got,{21})
+            else:self.assertEqual(got,set())
+        recon=f.named('job_templates',RECON)
+        consol=f.named('job_templates',CONSOL)
+        self.assertEqual({r['id'] for r in f.listing(f.related(recon,'credentials'))},{20})
+        self.assertEqual({r['id'] for r in f.listing(f.related(consol,'credentials'))},{22})
         count=len(f.writes);Builder(f,True).configure(*args);self.assertEqual(len(f.writes),count)
         nodes[0]['limit']='unexpected'
         with self.assertRaises(ValueError):Builder(f,True).configure(*args)
