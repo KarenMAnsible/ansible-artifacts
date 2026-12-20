@@ -12,7 +12,6 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'viko-tools'))
 from aap_workflow_api import APIError,env_api
 from consolidar_universal import FAMILIES,COMPLETE,read_report,records,date,write_excel
-from openpyxl import load_workbook
 from openpyxl.styles import Font,PatternFill
 
 ROOT=Path('/viko-reportes')
@@ -106,26 +105,21 @@ def private_json(path,value):
         os.chmod(path,0o600);json.dump(value,f,ensure_ascii=False,indent=2)
 
 
-def append_campaign_sheet(path,manifest):
-    wb=load_workbook(path)
-    try:
-        ws=wb.create_sheet('Campaña AAP')
-        header=['Nodo','Job AAP','Estado AAP','Evidencia','Objetivos','Con reporte','Sin reporte','No recolectados','Cobertura no completa','Aliases sin reporte','SHA256 original']
-        ws.append(['Workflow ID',manifest['workflow_job_id'],'Consolidación ID',manifest['consolidation_job_id']])
-        ws.append(['Estado de campaña',manifest['status'],'Objetivos',manifest['expected_hosts']])
-        ws.append(header)
-        for r in manifest['nodes']:
-            ws.append([r['identifier'],r['job_id'],r['job_status'],r['evidence'],r['expected_count'],r['reported_count'],
-                       len(r['missing']),r['not_collected'],r['partial_hosts'],', '.join(r['missing']),r.get('report_sha256','')])
-        for row in ws.iter_rows():
-            for c in row:
-                if isinstance(c.value,str):c.data_type='s'
-        for c in ws[3]:c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='183952')
-        ws.auto_filter.ref='A3:K'+str(ws.max_row);ws.freeze_panes='A4'
-        for col,w in zip('ABCDEFGHIJK',[32,14,18,22,14,14,14,18,22,70,68]):ws.column_dimensions[col].width=w
-        wb.save(path)
-    finally:wb.close()
-
+def campaign_sheet(wb,manifest):
+    ws=wb.create_sheet('Campaña AAP')
+    header=['Nodo','Job AAP','Estado AAP','Evidencia','Objetivos','Con reporte','Sin reporte','No recolectados','Cobertura no completa','Aliases sin reporte','SHA256 original']
+    ws.append(['Workflow ID',manifest['workflow_job_id'],'Consolidación ID',manifest['consolidation_job_id']])
+    ws.append(['Estado de campaña',manifest['status'],'Objetivos',manifest['expected_hosts']])
+    ws.append(header)
+    for r in manifest['nodes']:
+        ws.append([r['identifier'],r['job_id'],r['job_status'],r['evidence'],r['expected_count'],r['reported_count'],
+                   len(r['missing']),r['not_collected'],r['partial_hosts'],', '.join(r['missing']),r.get('report_sha256','')])
+    for row in ws.iter_rows():
+        for c in row:
+            if isinstance(c.value,str):c.data_type='s'
+    for c in ws[3]:c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='183952')
+    ws.auto_filter.ref='A3:K'+str(ws.max_row);ws.freeze_panes='A4'
+    for col,w in zip('ABCDEFGHIJK',[32,14,18,22,14,14,14,18,22,70,68]):ws.column_dimensions[col].width=w
 
 def consolidate_campaign(api,wfid,cid,ctid,recon,inventory,manifest,root=ROOT,logo=None):
     jobs=discover(api,wfid,cid,ctid,recon,inventory,manifest)
@@ -166,8 +160,9 @@ def consolidate_campaign(api,wfid,cid,ctid,recon,inventory,manifest,root=ROOT,lo
            expected_hosts=sum(x['expected_count'] for x in summary),nodes=summary,
            note='Reportes recibidos no equivale a cobertura completa ni a ausencia de vulnerabilidades.')
     excel=out/('VIKO_Assessment_Workflow_'+str(wfid)+'.xlsx')
-    write_excel(inputs,excel,logo=logo)
-    append_campaign_sheet(excel,m)
+    private_json(out/'manifest_previo.json',m)
+    print('Fuentes verificadas; generando Excel',file=sys.stderr,flush=True)
+    write_excel(inputs,excel,logo=logo,extra_sheet=lambda wb: campaign_sheet(wb,m))
     os.chmod(excel,0o600)
     private_json(out/'manifest.json',m)
     # The manifest is the completion marker. Failure before it leaves an incomplete directory, never reused.

@@ -508,7 +508,7 @@ def add_corporate_sheet(wb,selected,findings,components):
     return ws
 
 
-def write_excel(paths,out,logo=None):
+def write_excel(paths,out,logo=None,extra_sheet=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -518,8 +518,8 @@ def write_excel(paths,out,logo=None):
     wb=Workbook();wb.remove(wb.active)
     def sheet(name,headers,rows):
         ws=wb.create_sheet(name);ws.append(headers)
-        for row in rows:
-            if ws.max_row>=1048576:
+        for row_number,row in enumerate(rows,2):
+            if row_number>1048576:
                 raise ValueError('Excede límite Excel; dividir entradas')
             values=[]
             for k in headers:
@@ -531,7 +531,8 @@ def write_excel(paths,out,logo=None):
                     if len(v)>32767:v=v[:32730]+' [TRUNCADO; revisar fuente JSON]'
                 values.append(v)
             ws.append(values)
-            for c,v in zip(ws[ws.max_row],values):
+            for col,v in enumerate(values,1):
+                c=ws.cell(row_number,col)
                 if isinstance(v,str):c.data_type='s' # never formulas, including =, +, - and @
         for c in ws[1]:
             c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='183952')
@@ -639,6 +640,7 @@ def write_excel(paths,out,logo=None):
         corporate_logo=Image(str(logo))
         corporate_logo.width=image.width;corporate_logo.height=image.height
         corporate.add_image(corporate_logo,'A2')
+    if extra_sheet is not None: extra_sheet(wb)
     out=Path(out)
     if out.exists(): raise FileExistsError('No se reemplaza archivo existente: '+str(out))
     if not out.parent.is_dir(): raise ValueError('Directorio de salida inexistente')
