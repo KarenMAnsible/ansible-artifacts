@@ -65,7 +65,13 @@ class API:
     def capability(self,path,method='POST',fields=()):
         meta,allow=self.request('OPTIONS',path)
         actions=meta.get('actions',{})
-        if method not in {x.strip() for x in allow.split(',')} or (fields and not set(fields)<=set(actions.get(method,{}))):
+        allowed={x.strip().upper() for x in allow.split(',')}
+        schema=actions.get(method,{})
+        # AAP 2.6 / DRF: PATCH may be advertised in Allow
+        # while writable field metadata is exposed under PUT.
+        if method=='PATCH' and method in allowed and 'PATCH' not in actions:
+            schema=actions.get('PUT',{})
+        if method not in allowed or (fields and not set(fields)<=set(schema)):
             raise APIError('Capacidad no confirmada por OPTIONS: '+method+' '+urlsplit(path).path+
                            (' campos '+','.join(fields) if fields else ''))
 

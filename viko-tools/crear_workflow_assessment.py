@@ -88,8 +88,13 @@ def same(existing,expected,fields):
 
 
 class Builder:
-    def __init__(self,api,apply=False):
-        self.api=api;self.apply=apply;self.actions=[]
+    def __init__(self,api,apply=False,update_existing=False):
+        self.api=api;self.apply=apply;self.actions=[];self.update_existing=update_existing
+    def prepare_patch(self,resource,row,payload):
+        path=self.api.endpoint(resource).rstrip('/')+'/'+str(row['id'])+'/'
+        self.api.capability(path,method='PATCH',fields=tuple(payload))
+        self.actions.append('ACTUALIZAR '+path+' campos '+','.join(payload))
+        return path,payload
     def create(self,path,payload):
         self.api.capability(path,fields=tuple(payload))
         self.actions.append('CREAR '+str(payload.get('name',payload.get('identifier','recurso'))))
@@ -164,7 +169,9 @@ class Builder:
         wp=dict(name=name,organization=oid,description=MARK+' '+digest,allow_simultaneous=False,extra_vars='{}')
         wf=a.named('workflow_job_templates',name,optional=True,organization=oid)
         if wf:
-            same(wf,wp,wp.keys())
+            same(wf,wp,[k for k in wp if not (self.update_existing and k=='description')])
+            if self.update_existing:
+                require(re.fullmatch(re.escape(MARK)+r' [0-9a-f]{64}',wf.get('description','')),'Workflow no gestionado')
             require(not wf.get('survey_enabled') and not wf.get('ask_variables_on_launch') and not wf.get('ask_inventory_on_launch') and not wf.get('ask_limit_on_launch') and not wf.get('limit') and not wf.get('inventory'),'Workflow con prompts/overrides inesperados')
             existing=a.listing(a.related(wf,'workflow_nodes'))
             require(not any(x.get('identifier') not in {n['identifier'] for n in graph}|{'viko-consolidacion'} for x in existing),'Workflow contiene nodos ajenos')
@@ -187,19 +194,43 @@ class Builder:
         def cspec(ctid):
             return dict(identifier='viko-consolidacion',unified_job_template=ctid,extra_data=cev,all_parents_must_converge=True)
         if ct:specs['viko-consolidacion']=(cspec(ct['id']),[])
+        patches=[]
+        if self.update_existing:
+            require(wf is not None and ct is not None and set(existing_map)==set(specs),'Actualización requiere misma topología completa')
+            old= obj(existing_map['viko-consolidacion'].get('extra_data'))
+            old_manifest=old.get('viko_campaign_nodes')
+            require(isinstance(old_manifest,list) and len(old_manifest)==len(manifest),'Manifiesto anterior inválido')
+            old_digest=hashlib.sha256(canonical({'manifest':old_manifest,'recon_id':jt['id'],'inventory_id':inv['id'], 'credential_ids':creds,'edges':edges,'root':DEFAULT_ROOT}).encode()).hexdigest()
+            require(wf['description']==MARK+' '+old_digest,'Huella anterior no coincide; revisar antes de actualizar')
+            for before,after in zip(old_manifest,manifest):
+                require({k:v for k,v in before.items() if k!='limit'}=={k:v for k,v in after.items() if k!='limit'},'Cambio de topología o Machine no permitido')
+                require(existing_map[before['identifier']].get('limit')==before['limit'],'Limit anterior no coincide con manifiesto')
         for ident,ex in existing_map.items():
-            payload,wanted=specs[ident];same(ex,payload,payload.keys())
+            payload,wanted=specs[ident]
+            mutable='extra_data' if ident=='viko-consolidacion' else 'limit'
+            same(ex,payload,[k for k in payload if not (self.update_existing and k==mutable)])
+            if self.update_existing:
+                left=ex.get(mutable);right=payload[mutable]
+                if mutable=='extra_data':
+                    left=obj(left)
+                    require({k:v for k,v in left.items() if k!='viko_campaign_nodes'}=={k:v for k,v in right.items() if k!='viko_campaign_nodes'},'Variables de consolidación inesperadas')
+                if left!=right:patches.append(self.prepare_patch('workflow_job_template_nodes',ex,{mutable:right}))
             require(not ex.get('inventory') and not ex.get('job_tags') and not ex.get('skip_tags') and not ex.get('scm_branch') and not ex.get('execution_environment') and not ex.get('job_type') and not ex.get('forks') and not ex.get('job_slice_count') and not ex.get('instance_groups'),'Override inesperado en nodo '+ident)
-            require({r['id'] for r in a.listing(a.related(ex,'credentials'))}<=set(wanted),'Credential extra en nodo '+ident)
+            require(({r['id'] for r in a.listing(a.related(ex,'credentials'))}==set(wanted) if self.update_existing else {r['id'] for r in a.listing(a.related(ex,'credentials'))}<=set(wanted)),'Credential extra en nodo '+ident)
             for rel in ('success_nodes','failure_nodes'):
                 require(not a.listing(a.related(ex,rel)),'Arista ajena en '+ident)
             wanted_edges={existing_map[b]['id'] for p,b in edges if p==ident and b in existing_map}
-            require({r['id'] for r in a.listing(a.related(ex,'always_nodes'))}<=wanted_edges,'Arista ALWAYS ajena')
-        if wf and self.apply:
+            require(({r['id'] for r in a.listing(a.related(ex,'always_nodes'))}==wanted_edges if self.update_existing else {r['id'] for r in a.listing(a.related(ex,'always_nodes'))}<=wanted_edges),'Arista ALWAYS ajena')
+        if self.update_existing and wf['description']!=wp['description']:
+            patches.append(self.prepare_patch('workflow_job_templates',wf,{'description':wp['description']}))
+        if wf and (self.apply or self.update_existing):
             # Never mutate an active workflow; filters are checked by the actual status.
             running=[x for x in a.listing(a.related(wf,'workflow_jobs'),status__in='new,pending,waiting,running')
                      if x.get('status') in ('new','pending','waiting','running')]
             require(not running,'Workflow activo; no modificar')
+        if self.apply:
+            for path,payload in patches:
+                a.request('PATCH',path,payload)
         if not ct:ct=self.create(a.endpoint('job_templates'),cp)
         if ct:
             self.attach(a.related(ct,'credentials'),[rc])
@@ -219,6 +250,7 @@ class Builder:
                 targets=[existing_map[b]['id'] for p,b in edges if p==src and b in existing_map]
                 self.attach(a.related(existing_map[src],'always_nodes'),targets)
         if self.apply:
+            same(a.detail('workflow_job_templates',wf['id']),wp,wp.keys())
             actual=a.listing(a.related(wf,'workflow_nodes'))
             require(len(actual)==len(graph)+1,'Cantidad final de nodos incorrecta')
             final={x['identifier']:x for x in actual}
@@ -244,6 +276,7 @@ def main():
     p.add_argument('--organization',default='VIKO');p.add_argument('--project',default='Reconocimiento-Vulnerabilidades-VIKO')
     p.add_argument('--inventory-name',default='Assessment-Servidores');p.add_argument('--vault',default='VIKO - Vault Accesos')
     p.add_argument('--reader-credential',default='VIKO - AAP Campaign Read');p.add_argument('--apply',action='store_true')
+    p.add_argument('--update-existing',action='store_true',help='Actualizar límites sin cambiar topología ni credenciales')
     args=p.parse_args()
     try:
         existing=json.loads(args.plan.read_text())
@@ -256,7 +289,7 @@ def main():
             import fcntl
             lock=os.open(str(Path.home()/'.viko-workflow-v1.lock'),os.O_CREAT|os.O_RDWR,0o600)
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        result=Builder(env_api(),args.apply).configure(graph,edges,name,args.organization,args.project,args.inventory_name,args.vault,args.reader_credential)
+        result=Builder(env_api(),args.apply,args.update_existing).configure(graph,edges,name,args.organization,args.project,args.inventory_name,args.vault,args.reader_credential)
         print(json.dumps(result,ensure_ascii=False,indent=2))
     except (ValueError,APIError,OSError,KeyError) as e:
         print('DETENIDO: '+str(e),file=sys.stderr);return 1
