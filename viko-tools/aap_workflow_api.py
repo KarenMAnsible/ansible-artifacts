@@ -37,7 +37,7 @@ class API:
         # Controller may return its own legacy paths behind the gateway.
         if p.startswith('/api/v2/'):
             p=self.prefix+p[len('/api/v2/'):]
-        if not p.startswith(self.prefix) or '..' in p.split('/') or '%' in p:
+        if not (p.startswith(self.prefix) or p in ('/api/gateway/v1/users/', '/api/gateway/v1/role_definitions/', '/api/gateway/v1/role_user_assignments/')) or '..' in p.split('/') or '%' in p:
             raise APIError('Ruta fuera de Controller v2')
         return self.origin+p+('?' + u.query if u.query else '')
 

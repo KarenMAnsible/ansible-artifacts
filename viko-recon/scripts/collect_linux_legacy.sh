@@ -10,7 +10,7 @@ emit() {
         "$(printf '%s' "${3:-}" | base64 | tr -d '\n')"
 }
 
-for tool in find unzip timeout base64 head grep awk tr stat; do
+for tool in timeout base64 head tr; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'VIKO_MISSING:%s\n' "$tool"
         exit 5
@@ -52,6 +52,14 @@ elif command -v dpkg-query >/dev/null 2>&1; then
         case "$name" in php|php[0-9]*|php-*|openjdk-*|default-jre*|default-jdk*) emit PACKAGE "$name" "$version";; esac
     done
 fi
+
+# Archive tooling is optional for runtime/package evidence.
+for tool in find unzip grep awk stat; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        printf 'VIKO_MISSING:%s\n' "$tool"
+        exit 5
+    fi
+done
 
 scan_paths() {
     for root in "${roots[@]}"; do

@@ -9,7 +9,8 @@ import re
 import sys
 from pathlib import Path
 import yaml
-from aap_workflow_api import APIError,env_api
+from aap_workflow_api import API,APIError,env_api
+from workflow_rbac import WorkflowRBAC
 from planificar_workflow_assessment import plan
 from assessment_scope import BLOCK
 
@@ -88,7 +89,8 @@ def same(existing,expected,fields):
 
 
 class Builder:
-    def __init__(self,api,apply=False,update_existing=False):
+    def __init__(self,api,apply=False,update_existing=False,rbac=None):
+        self.rbac=rbac
         self.api=api;self.apply=apply;self.actions=[];self.update_existing=update_existing
     def prepare_patch(self,resource,row,payload):
         path=self.api.endpoint(resource).rstrip('/')+'/'+str(row['id'])+'/'
@@ -259,13 +261,14 @@ class Builder:
                 require({r['id'] for r in a.listing(a.related(x,'credentials'))}==set(wanted),'Credenciales finales incorrectas')
                 require({r['id'] for r in a.listing(a.related(x,'always_nodes'))}=={final[b]['id'] for p,b in edges if p==ident},'Aristas finales incorrectas')
                 require(not a.listing(a.related(x,'failure_nodes')) and not a.listing(a.related(x,'success_nodes')),'Aristas extra')
+        rbac_verified=self.rbac.ensure(wf['id'],self.apply,self.actions) if self.rbac else False
         launch_check={}
         if self.apply:
             meta=a.get(a.related(wf,'launch')) # GET metadata only; never POST launch.
             for field in ('can_start_without_user_input','passwords_needed_to_start','variables_needed_to_start','node_templates_missing','node_prompts_rejected'):
                 if field in meta:launch_check[field]=meta[field] if isinstance(meta[field],bool) else bool(meta[field])
             require(meta.get('can_start_without_user_input',True) is not False and not any(meta.get(k) for k in ('passwords_needed_to_start','variables_needed_to_start','node_templates_missing','node_prompts_rejected')),'API launch GET indica componentes o prompts pendientes; no lanzar')
-        return {'workflow':name,'id':wf['id'],'digest':digest,'actions':self.actions,'graph':graph,'edges':edges,'applied':self.apply,'launch_check':launch_check}
+        return {'workflow':name,'id':wf['id'],'digest':digest,'actions':self.actions,'graph':graph,'edges':edges,'applied':self.apply,'launch_check':launch_check,'rbac_verified':rbac_verified}
 
 
 def main():
@@ -289,7 +292,10 @@ def main():
             import fcntl
             lock=os.open(str(Path.home()/'.viko-workflow-v1.lock'),os.O_CREAT|os.O_RDWR,0o600)
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        result=Builder(env_api(),args.apply,args.update_existing).configure(graph,edges,name,args.organization,args.project,args.inventory_name,args.vault,args.reader_credential)
+        admin=env_api()
+        reader=API(os.environ.get('VIKO_AAP_URL',''),os.environ.get('VIKO_AAP_READ_TOKEN',''),os.environ.get('VIKO_AAP_CA_FILE') or None)
+        rbac=WorkflowRBAC(admin,reader)
+        result=Builder(admin,args.apply,args.update_existing,rbac).configure(graph,edges,name,args.organization,args.project,args.inventory_name,args.vault,args.reader_credential)
         print(json.dumps(result,ensure_ascii=False,indent=2))
     except (ValueError,APIError,OSError,KeyError) as e:
         print('DETENIDO: '+str(e),file=sys.stderr);return 1

@@ -464,7 +464,7 @@ def add_corporate_sheet(wb,selected,findings,components):
     widths=[34,12,27,23,26,18,48,25]
     for i,width in enumerate(widths,1):ws.column_dimensions[get_column_letter(i)].width=width
     merged(2,2,8,'VIKO | Assessment Universal',16,True)
-    merged(3,2,8,'Resumen corporativo de vulnerabilidades y acciones recomendadas · V2.1.3',11)
+    merged(3,2,8,'Resumen corporativo de vulnerabilidades y acciones recomendadas · Consolidación V1.2',11)
     merged(4,2,8,'Resultados por última ejecución de cada servidor y familia. No se ejecutan remediaciones desde este informe.')
     for col,label,num in [(1,'Servidores incluidos',len(aliases)),(3,'Servidores con posible afectación',len(affected)),
                           (5,'Pares servidor/CVE con coincidencia',len(cves)),(7,'Servidores con revisión pendiente',len(pending))]:
@@ -579,7 +579,7 @@ def write_excel(paths,out,logo=None,extra_sheet=None):
         cell.fill=PatternFill('solid',fgColor='E4EEF4')
     ws.insert_rows(1,4)
     ws.merge_cells('B2:E2')
-    ws['B2']='VIKO | Assessment Universal V2.1.2'
+    ws['B2']='VIKO | Assessment Universal'
     ws['B2'].font=Font(bold=True,size=14,color='183952')
     ws.merge_cells('B3:E3')
     ws['B3']='Últimos resultados por servidor y familia'

@@ -20,6 +20,9 @@ def decode(value):
     return base64.b64decode(value).decode("utf-8", "replace")
 
 for line in data.get("stdout", "").splitlines():
+    if re.fullmatch(r"VIKO_MISSING:(find|unzip|timeout|base64|head|grep|awk|tr|stat|bash)", line):
+        errors.append({"location": "legacy", "reason": "herramienta_no_disponible_" + line.split(":", 1)[1]})
+        continue
     fields = line.split("\t")
 
     if len(fields) != 4 or fields[0] != "VIKO_LEGACY":
