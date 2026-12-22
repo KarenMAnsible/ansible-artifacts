@@ -1,6 +1,7 @@
 import json,re
 from pathlib import Path
 BASE=json.loads(Path(__file__).with_name('sap_b1_baseline.json').read_text())['baseline']
+CLOUD=json.loads(Path(__file__).with_name('sap_b1_baseline.json').read_text())['cloud_baseline']
 CVES=('CVE-2021-44228','CVE-2021-45046','CVE-2021-45105')
 def correlate(raw):
     obs=raw.get('observations',[])
@@ -9,6 +10,9 @@ def correlate(raw):
     for o in products:
         if o.get('source')!='registro_producto': continue
         text=(o.get('path','')+' '+o.get('version_text','')).upper()
+        cloud=re.search(r'\bCLD\s+PL\s*(\d+)(?:\s+HF\s*(\d+))?\b',text)
+        if cloud:
+            releases.add('CLD PL'+cloud.group(1)+(' HF'+cloud.group(2) if cloud.group(2) else '')); continue
         m=re.search(r'\b(?:FP|SP)\s*\d{4}(?:\s*(?:HF|SECPATCH)\s*\d+)?\b',text)
         if m: releases.add(re.sub(r'(?<=FP|SP)\s+','',m.group()).replace('SECPATCH ','SECPATCH').replace('HF ','HF'))
         elif re.search(r'\b10\.0\s+PL\s*02\b',text): releases.add('PL02')
@@ -19,4 +23,4 @@ def correlate(raw):
     state='no_evaluado' if raw.get('status')=='no_evaluado' else 'requiere_validacion_sap' if products or archives else 'no_detectado_alcance_parcial' if raw.get('status')=='parcial' else 'no_detectado_en_alcance_os'
     if affected and state!='no_evaluado': state='version_coincidente_validar_parche'
     if release in BASE and not affected and state!='no_evaluado': state='fuera_rango_nota_validar_componentes'
-    return {'release':release,'releases':sorted(releases),'baseline':BASE.get(release,{}),'intervencion_restringida':release in ('FP2011','FP2202'),'estado':state,'archivos':archives,'nota':'3131740','workaround':'3131789 solo CVE-2021-44228; ausencia de clase no confirma mitigacion activa','cves':list(CVES)}
+    return {'release':release,'releases':sorted(releases),'baseline':CLOUD.get(release,BASE.get(release,{})),'intervencion_restringida':release in ('FP2011','FP2202'),'estado':state,'archivos':archives,'nota':'3131740','workaround':'3131789 solo CVE-2021-44228; ausencia de clase no confirma mitigacion activa','cves':list(CVES)}

@@ -34,12 +34,42 @@ for root in /usr/sap /sapmnt /hana/shared /opt/sap /opt/SAP /opt/sapbusinessobje
  find "$root" -xdev -maxdepth 6 \( -type d \( -iname data -o -iname log -o -iname logs -o -iname trace -o -iname backup -o -iname backups -o -iname work -o -iname trans \) -prune \) -o -type f \( -name 'disp+work' -o -name icman -o -name gwrd -o -name sapwebdisp -o -name saprouter -o -name sapftp -o -name sapxpg -o -name hdbindexserver -o -name hdbnameserver -o -name sapstartsrv \) -print0 2>/dev/null | while IFS= read -r -d '' path; do emit FILE "$path"; done
  done
 
+# Temporary private storage only; never extract archive paths to disk.
+inspect_archive() (
+ local file="$1" label="$2" depth="$3" listing entry tmp n=0 v
+ if ! command -v unzip >/dev/null || ! command -v timeout >/dev/null; then emit LIMIT "$label: unzip/timeout no disponible"; return; fi
+ listing=$(timeout 5 unzip -Z -1 "$file" 2>/dev/null | head -c 1048577) || { emit LIMIT "$label: listado incompleto"; return; }
+ [ "${#listing}" -lt 1048576 ] || { emit LIMIT "$label: limite listado"; return; }
+ if [[ "${label##*/}" == log4j-core*.jar ]]; then
+  if grep -Fxq 'org/apache/logging/log4j/core/lookup/JndiLookup.class' <<< "$listing"; then v=SI; else v=NO; fi
+  emit ZIPV "$(printf '%s\nJndiLookup=%s' "$label" "$v")"
+ fi
+ while IFS= read -r entry; do
+  case "$entry" in *log4j-core*.jar|*.war|*.ear) ;; *) continue;; esac
+  if [ "$depth" -ge 2 ]; then emit LIMIT "$label: limite profundidad"; break; fi
+  n=$((n+1)); [ "$n" -le 20 ] || { emit LIMIT "$label: limite archivos"; break; }
+  case "$entry" in *\[*|*\]*|*\**|*\?*|-*) emit LIMIT "$label: nombre no admitido"; continue;; esac
+  tmp=$(mktemp -d) || { emit LIMIT "$label: mktemp fallo"; return; }
+  trap 'rm -rf -- "$tmp"' EXIT
+  if timeout 8 unzip -p "$file" "$entry" 2>/dev/null | head -c 33554433 > "$tmp/archive" && [ "$(wc -c < "$tmp/archive")" -le 33554432 ]; then
+   inspect_archive "$tmp/archive" "$label!$entry" "$((depth+1))"
+  else emit LIMIT "$label!$entry: extraccion incompleta"; fi
+  rm -rf -- "$tmp"; trap - EXIT
+ done <<< "$listing"
+)
+for profile in /usr/sap/*/SYS/profile/* /sapmnt/*/profile/*; do
+ [ -f "$profile" ] && [ -r "$profile" ] || continue
+ while IFS= read -r line; do
+  if [[ "$line" =~ ^[[:space:]]*jstartup/vm/home[[:space:]]*= ]]; then emit PROFILE "$(printf '%s\n%s' "$profile" "$line")"; fi
+ done < <(head -c 65536 "$profile")
+done
+
 # Inventario adicional acotado; no ejecutar binarios encontrados.
 for root in /usr/sap /sapmnt /hana/shared /opt/sap /opt/SAP /opt/sapbusinessobjects "$@"; do
  [ -d "$root" ] && [ ! -L "$root" ] || continue
  case "$root" in /*) ;; *) continue;; esac
  [ "$(cd -P -- "$root" && pwd -P)" != / ] || continue
- find "$root" -xdev -maxdepth 8 -type f \( -name java -o -iname 'log4j-core*.jar' -o -iname '*.war' -o -name release -o -iname RELEASE-NOTES \) -print0 2>/dev/null | (
+ find "$root" -xdev -maxdepth 8 -type f \( -name java -o -iname 'log4j-core*.jar' -o -iname '*.war' -o -iname '*.ear' -o -name release -o -iname RELEASE-NOTES \) -print0 2>/dev/null | (
  n=0
  while IFS= read -r -d '' path; do
  n=$((n+1)); [ "$n" -le 200 ] || break
@@ -52,13 +82,7 @@ for root in /usr/sap /sapmnt /hana/shared /opt/sap /opt/SAP /opt/sapbusinessobje
   done < <(head -c 16384 "$path")
  fi;;
  *) emit ARCHIVE "$path"
- if [[ "${path##*/}" == log4j-core*.jar ]] && command -v unzip >/dev/null && command -v timeout >/dev/null; then
-  listing=$(timeout 5 unzip -Z -1 "$path" 2>/dev/null | head -c 1048577)
-  if [ "$?" -eq 0 ] && [ "${#listing}" -lt 1048576 ]; then
-   if grep -Fxq 'org/apache/logging/log4j/core/lookup/JndiLookup.class' <<< "$listing"; then v=SI; else v=NO; fi
-   emit ZIPV "$(printf '%s\nJndiLookup=%s' "$path" "$v")"
-  fi
- fi;;
+ inspect_archive "$path" "$path" 0;;
  esac
  done
  )

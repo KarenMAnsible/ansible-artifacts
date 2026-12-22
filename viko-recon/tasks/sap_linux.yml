@@ -9,6 +9,7 @@
   register: _sap_py
   changed_when: false
   failed_when: false
+  ignore_unreachable: true
   timeout: 30
 
 - name: SAP Linux | registrar preflight fallido
@@ -28,6 +29,7 @@
   register: _sap_collector
   changed_when: false
   failed_when: false
+  ignore_unreachable: true
   timeout: "{{ (sap_scan_seconds | int) + 45 }}"
   no_log: true
   when:
