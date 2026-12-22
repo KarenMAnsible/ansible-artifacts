@@ -8,6 +8,58 @@ reboot_status() {
 }
 echo REINICIO_PREVIO=$(reboot_status)
 trap 'echo REINICIO_POSTERIOR=$(reboot_status)' EXIT
+
+detected=0
+
+if command -v rpm >/dev/null; then
+    if rpm -qa | grep -i instana; then
+        detected=1
+    fi
+fi
+
+if command -v dpkg-query >/dev/null; then
+    if dpkg-query -W '*instana*' 2>/dev/null; then
+        detected=1
+    fi
+fi
+
+if command -v systemctl >/dev/null; then
+    units=$(systemctl list-unit-files --no-legend)
+    if grep -i instana <<< "$units"; then
+        detected=1
+    fi
+else
+    echo ESTADO=DETECCION_INCOMPLETA
+    exit 1
+fi
+
+if pgrep -f '[i]nstana-agent' >/dev/null; then
+    detected=1
+fi
+
+for root in /opt /etc /var/lib /var/log /usr/local /run; do
+    [ -d "$root" ] || continue
+    paths=$(find "$root" -maxdepth 3 -iname '*instana*' -print)
+    if [ -n "$paths" ]; then
+        printf '%s\n' "$paths"
+        detected=1
+    fi
+done
+
+if [ "$detected" -eq 0 ]; then
+    echo SERVICIOS_RESIDUALES=0
+    echo PAQUETES_RESIDUALES=0
+    echo CARPETAS_RESIDUALES=0
+    echo PROCESOS_RESIDUALES=0
+    echo ESTADO=AGENTE_NO_DETECTADO
+    echo REMEDIACION_EJECUTADA=NO
+    exit 0
+fi
+
+echo ESTADO=AGENTE_O_RESIDUOS_DETECTADOS
+echo ACCION=PENDIENTE_VALIDAR_LIMPIEZA_LINUX
+exit 1
+
 if command -v rpm >/dev/null && rpm -q instana-agent; then
  echo MECANISMO=RPM
  rpm -e instana-agent
