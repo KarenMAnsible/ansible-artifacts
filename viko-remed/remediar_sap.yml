@@ -1,0 +1,96 @@
+---
+- name: VIKO | Remediacion SAP
+  hosts: all:!localhost
+  gather_facts: false
+  serial: 3
+  ignore_unreachable: true
+  vars:
+    vuln_access_mode: auto
+    vuln_use_vault: true
+    remed_kind: sap
+    remed_dir: "/viko-reportes/TXT/remediacion/sap/job_{{ awx_job_id | mandatory }}"
+    sap_approval: "{{ (lookup('file', playbook_dir + '/controlled/sap_log4j_approvals.json') | from_json).get(inventory_hostname, {}) }}"
+  pre_tasks:
+    - name: Validar alcance y lote homogéneo
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ansible_limit | default('') | trim | length > 0
+          - ansible_play_hosts_all | length <= 20
+          - ansible_play_hosts_all | intersect(groups.get('assessment_linux_key', [])) | length in [0, ansible_play_hosts_all | length]
+          - vuln_use_vault | bool
+        fail_msg: Usar Limit explícito de hasta 20 hosts, PASS o KEY por job.
+      any_errors_fatal: true
+    - ansible.builtin.import_tasks: ../viko-recon/tasks/assessment_scope.yml
+    - name: Verificar escritura persistente antes de intervenir
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      block:
+        - ansible.builtin.stat:
+            path: /viko-reportes/TXT
+          register: report_root
+        - ansible.builtin.assert:
+            that: report_root.stat.isdir | default(false)
+        - ansible.builtin.file:
+            path: "{{ remed_dir }}"
+            state: directory
+            mode: '0700'
+      any_errors_fatal: true
+  tasks:
+    - name: Ejecutar operación controlada
+      block:
+        - ansible.builtin.include_tasks: ../viko-recon/tasks/vault_accesos.yml
+          no_log: true
+        - ansible.builtin.assert:
+            that:
+              - _viko_access.mode == ('key' if inventory_hostname in groups.get('assessment_linux_key', []) else 'password')
+              - _viko_access.family == ('windows' if inventory_hostname in groups.get('assessment_windows_password', []) else 'linux')
+          no_log: true
+        - name: Linux
+          ansible.builtin.script: "{{ playbook_dir }}/controlled/sap_log4j.py {{ sap_approval | to_json | b64encode | quote }}"
+          args:
+            executable: python3
+          changed_when: "'CAMBIO=SI' in linux_result.stdout | default('')"
+          become: true
+          register: linux_result
+          when: _viko_access.family == 'linux'
+        - name: Windows
+          ansible.windows.win_shell: "{{ lookup('file', playbook_dir + '/controlled/java_sap.ps1') }}"
+          changed_when: false
+          register: windows_result
+          when: _viko_access.family == 'windows'
+      rescue:
+        - ansible.builtin.set_fact:
+            remed_failed: true
+      always:
+        - ansible.builtin.set_fact:
+            remed_result: "{{ (windows_result | default({})) if (_viko_access.family | default('') == 'windows') else (linux_result | default({})) }}"
+        - ansible.builtin.set_fact:
+            remed_report: |
+              OPERACION: {{ remed_kind }}
+              HOST: {{ inventory_hostname }}
+              JOB: {{ awx_job_id }}
+              ESTADO: {{ 'SIN_ACCESO' if remed_result.unreachable | default(false) else ('ERROR' if remed_failed | default(false) or remed_result.rc | default(1) != 0 else 'CONSULTAR_RESULTADO') }}
+              {{ remed_result.stdout | default('SIN EVIDENCIA') }}
+              REINICIO SO EJECUTADO POR PLAYBOOK: NO
+              REINICIO SERVICIOS EJECUTADO POR PLAYBOOK: NO
+              REINICIO REQUERIDO: {{ 'CONSULTAR EVIDENCIA' if remed_result.stdout | default('') | length > 0 else 'NO_DETERMINADO' }}
+        - ansible.builtin.copy:
+            content: "{{ remed_report }}"
+            dest: "{{ remed_dir }}/{{ inventory_hostname | regex_replace('[^A-Za-z0-9._-]', '_') }}.txt"
+            mode: '0600'
+          delegate_to: localhost
+          become: false
+          vars:
+            ansible_connection: local
+            ansible_python_interpreter: "{{ ansible_playbook_python }}"
+        - ansible.builtin.set_stats:
+            data:
+              remed_evidence: "{{ {inventory_hostname: remed_report} }}"
+            aggregate: true
+        - ansible.builtin.fail:
+            msg: Operación incompleta; revisar TXT.
+          when: remed_failed | default(false) or remed_result.unreachable | default(false) or remed_result.rc | default(1) != 0
