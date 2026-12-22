@@ -66,6 +66,14 @@ try {
 
     "REINICIO_PREVIO=$(RebootStatus)"
 
+    $hadResiduals = (
+        $null -ne (Get-Service -Name 'instana-agent-service' -ErrorAction SilentlyContinue)
+    ) -or (
+        @($agentPaths | Where-Object {
+            Test-Path -LiteralPath $_
+        }).Count -gt 0
+    )
+
     $apps = @(Get-InstanaApps)
 
     "PRODUCTOS_DETECTADOS=$($apps.Count)"
@@ -136,13 +144,22 @@ try {
         throw 'PAQUETES_RESIDUALES'
     }
 
+    if ($rebootRequired) {
+        'ESTADO=DESINSTALACION_PENDIENTE_REINICIO'
+        'LIMPIEZA_FINAL=PENDIENTE'
+        throw 'REINICIO_REQUERIDO_ANTES_DE_LIMPIEZA'
+    }
+
     # Si no existe un desinstalador reconocido, no borrar
     # una instalacion manual sin validarla previamente.
     $svc = Get-Service -Name 'instana-agent-service' `
         -ErrorAction SilentlyContinue
 
     if ($svc -and $apps.Count -eq 0) {
-        throw 'INSTALACION_MANUAL_REQUIERE_REVISION'
+        if ($svc.Status -ne 'Stopped') {
+            throw 'INSTALACION_MANUAL_ACTIVA_REQUIERE_REVISION'
+        }
+        'MODO=LIMPIEZA_RESIDUAL'
     }
 
     if ($svc) {
@@ -153,12 +170,19 @@ try {
             throw 'RUTA_SERVICIO_NO_RECONOCIDA'
         }
 
-        Stop-Service -Name 'instana-agent-service'
+        if ($svc.Status -ne 'Stopped') {
+            Stop-Service -Name 'instana-agent-service'
 
-        $svc.WaitForStatus(
-            'Stopped',
-            [TimeSpan]::FromSeconds(60)
-        )
+            $svc.WaitForStatus(
+                'Stopped',
+                [TimeSpan]::FromSeconds(60)
+            )
+        } else {
+            'SERVICIO_PREVIAMENTE_DETENIDO=SI'
+        }
+
+        $svc.Dispose()
+        $svc = $null
 
         & sc.exe delete instana-agent-service
 
@@ -265,7 +289,7 @@ try {
         throw 'RESIDUOS_DETECTADOS'
     }
 
-    if ($apps.Count -gt 0) {
+    if ($apps.Count -gt 0 -or $hadResiduals) {
         'ESTADO=DESINSTALACION_COMPLETA'
     } else {
         'ESTADO=AGENTE_NO_DETECTADO'
