@@ -33,3 +33,33 @@ for root in /usr/sap /sapmnt /hana/shared /opt/sap /opt/SAP /opt/sapbusinessobje
  emit ROOT "$root"
  find "$root" -xdev -maxdepth 6 \( -type d \( -iname data -o -iname log -o -iname logs -o -iname trace -o -iname backup -o -iname backups -o -iname work -o -iname trans \) -prune \) -o -type f \( -name 'disp+work' -o -name icman -o -name gwrd -o -name sapwebdisp -o -name saprouter -o -name sapftp -o -name sapxpg -o -name hdbindexserver -o -name hdbnameserver -o -name sapstartsrv \) -print0 2>/dev/null | while IFS= read -r -d '' path; do emit FILE "$path"; done
  done
+
+# Inventario adicional acotado; no ejecutar binarios encontrados.
+for root in /usr/sap /sapmnt /hana/shared /opt/sap /opt/SAP /opt/sapbusinessobjects "$@"; do
+ [ -d "$root" ] && [ ! -L "$root" ] || continue
+ case "$root" in /*) ;; *) continue;; esac
+ [ "$(cd -P -- "$root" && pwd -P)" != / ] || continue
+ find "$root" -xdev -maxdepth 8 -type f \( -name java -o -iname 'log4j-core*.jar' -o -iname '*.war' -o -name release -o -iname RELEASE-NOTES \) -print0 2>/dev/null | (
+ n=0
+ while IFS= read -r -d '' path; do
+ n=$((n+1)); [ "$n" -le 200 ] || break
+ case "${path##*/}" in
+ java) emit JAVA "$path";;
+ release|RELEASE-NOTES|release-notes) emit META "$path"
+ if [ -r "$path" ]; then
+  while IFS= read -r line; do
+   case "$line" in JAVA_VERSION=*|IMPLEMENTOR=*|SAPJVM_VERSION=*|Apache\ Tomcat\ Version*) emit METAV "$(printf '%s\n%s' "$path" "$line")";; esac
+  done < <(head -c 16384 "$path")
+ fi;;
+ *) emit ARCHIVE "$path"
+ if [[ "${path##*/}" == log4j-core*.jar ]] && command -v unzip >/dev/null && command -v timeout >/dev/null; then
+  listing=$(timeout 5 unzip -Z -1 "$path" 2>/dev/null | head -c 1048577)
+  if [ "$?" -eq 0 ] && [ "${#listing}" -lt 1048576 ]; then
+   if grep -Fxq 'org/apache/logging/log4j/core/lookup/JndiLookup.class' <<< "$listing"; then v=SI; else v=NO; fi
+   emit ZIPV "$(printf '%s\nJndiLookup=%s' "$path" "$v")"
+  fi
+ fi;;
+ esac
+ done
+ )
+done

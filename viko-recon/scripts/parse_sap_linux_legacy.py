@@ -18,6 +18,14 @@ def parse(data):
             if name not in ('disp+work','icman','gwrd','sapwebdisp','sapftp','sapxpg','saprouter','sapstartsrv','hdbindexserver','hdbnameserver','hdbdaemon'): continue
             item=dict(name=name,path=path,source='sapcontrol_GetVersionInfo',version_text=version.strip()[:300],sid=sid,instance=nr)
             if item not in obs: obs.append(item)
+        elif kind in ('METAV','ZIPV') and len(obs)<1500:
+            path,sep,version=value.partition('\n')
+            if not sep: continue
+            item=dict(name='log4j_core' if kind=='ZIPV' else 'java_metadata',path=path,source='zip_inspeccion' if kind=='ZIPV' else 'metadata_archivo',version_text=version[:300],sid='',instance='')
+            if item not in obs: obs.append(item)
+        elif kind in ('JAVA','META','ARCHIVE') and len(obs)<1500:
+            item=dict(name={'JAVA':'java_runtime','META':'java_metadata','ARCHIVE':'java_archive'}[kind],path=value,source='shell_inventario_sin_inspeccion',version_text='',sid='',instance='')
+            if item not in obs: obs.append(item)
         elif kind in ('PROCESS','FILE') and len(obs)<1500:
             item=dict(name=os.path.basename(value),path=value if kind=='FILE' else '',source='archivo' if kind=='FILE' else 'proceso',version_text='',sid='',instance='')
             if kind == 'FILE' and item['name'] in ('hdbindexserver','hdbnameserver','hdbdaemon'):

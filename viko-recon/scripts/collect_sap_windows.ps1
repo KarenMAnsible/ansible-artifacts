@@ -20,8 +20,43 @@ function Add-Observation([string]$name,[string]$path,[string]$source,[string]$ve
     if ($version.Length -gt 300) { $version = $version.Substring(0,300) }
     [void]$observations.Add(@{name=$name;path=$path;source=$source;version_text=$version;sid=$sid;instance=$nr})
 }
+try { Add-Type -AssemblyName System.IO.Compression.FileSystem } catch { Add-Issue 'zip_no_disponible' }
+$script:archiveCount=0
+function Inspect-Archive($f) {
+    $script:archiveCount++
+    if ($script:archiveCount -gt 100 -or $f.Length -gt 256MB) { Add-Issue 'limite_archivos_java'; return }
+    $z=$null
+    try {
+        $z=[IO.Compression.ZipFile]::OpenRead($f.FullName)
+        if ($z.Entries.Count -gt 30000) { Add-Issue 'limite_entradas_zip'; return }
+        if ($f.Name -match '^log4j-core.*\.jar$') {
+            $v=if ($z.GetEntry('org/apache/logging/log4j/core/lookup/JndiLookup.class')) {'SI'} else {'NO'}
+            Add-Observation 'log4j_core' $f.FullName 'zip_inspeccion' "JndiLookup=$v"
+        }
+        foreach ($e in $z.Entries) {
+            if ($clock.Elapsed.TotalSeconds -ge $budget) { Add-Issue 'limite_tiempo_zip'; break }
+            if ($e.FullName -notmatch '(^|/)log4j-core[^/]*\.jar$') { continue }
+            if ($e.Length -gt 32MB) { Add-Issue 'jar_anidado_grande'; continue }
+            $stream=$e.Open(); $mem=New-Object IO.MemoryStream; $nested=$null
+            try {
+                $stream.CopyTo($mem); $mem.Position=0
+                $nested=New-Object IO.Compression.ZipArchive($mem,[IO.Compression.ZipArchiveMode]::Read,$true)
+                $v=if ($nested.GetEntry('org/apache/logging/log4j/core/lookup/JndiLookup.class')) {'SI'} else {'NO'}
+                Add-Observation 'log4j_core' ($f.FullName+'!'+$e.FullName) 'zip_inspeccion' "JndiLookup=$v"
+            } finally { if ($nested) {$nested.Dispose()}; $stream.Dispose(); $mem.Dispose() }
+        }
+    } catch { Add-Issue 'archivo_java_no_inspeccionado' } finally { if ($z) {$z.Dispose()} }
+}
 function Add-File($f,[string]$sid='', [string]$nr='') {
     $name = [IO.Path]::GetFileNameWithoutExtension($f.Name).ToLowerInvariant()
+    if ($f.Name -match '^log4j-core.*\.jar$|\.war$') { Inspect-Archive $f; return }
+    if ($f.Name -eq 'java.exe') { Add-Observation 'java_runtime' $f.FullName 'archivo_version' ([string]$f.VersionInfo.ProductVersion); return }
+    if ($f.Name -in @('release','RELEASE-NOTES') -and $f.Length -le 64KB) {
+        foreach ($line in (Get-Content -LiteralPath $f.FullName -TotalCount 100)) {
+            if ($line -match '^(JAVA_VERSION|IMPLEMENTOR|SAPJVM_VERSION)=|^Apache Tomcat Version') { Add-Observation 'java_metadata' $f.FullName 'metadata_archivo' $line }
+        }
+        return
+    }
     if ($name -notin $names) { return }
     $v = ''
     try { $v = [string]$f.VersionInfo.ProductVersion } catch { Add-Issue 'version_archivo_no_consultada' }

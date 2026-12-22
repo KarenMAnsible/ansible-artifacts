@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 import time
+import zipfile
+import io
 
 NAMES = {
     "disp+work", "icman", "gwrd", "sapwebdisp", "sapftp", "sapxpg",
@@ -46,8 +48,8 @@ def collect(config):
             return None
         try:
             proc = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  timeout=min(seconds, remaining), universal_newlines=True,
-                                  errors="replace")
+                                  timeout=min(seconds, remaining), universal_newlines=False)
+            proc.stdout = proc.stdout.decode("utf-8", "replace")
             return proc if proc.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -141,6 +143,34 @@ def collect(config):
         except OSError:
             checked.append({"path": root, "status": "inaccesible"})
             issue("raiz_inaccesible:" + root)
+    archives = 0
+    def archive(path):
+        nonlocal archives
+        archives += 1
+        if archives > 100:
+            issue("limite_archivos_java")
+            return
+        def inspect(z, label):
+            names = z.namelist()
+            if len(names) > 30000:
+                issue("limite_entradas_zip")
+                return
+            if "log4j-core" in os.path.basename(label).lower():
+                add("log4j_core", label, "zip_inspeccion", "JndiLookup=" + ("SI" if "org/apache/logging/log4j/core/lookup/JndiLookup.class" in names else "NO"))
+            for item in z.infolist():
+                if time.monotonic() >= deadline:
+                    issue("limite_tiempo_zip"); break
+                if re.search(r"(?:^|/)log4j-core[^/]*\.jar$", item.filename, re.I):
+                    if item.file_size > 32*1024*1024:
+                        issue("jar_anidado_grande"); continue
+                    with zipfile.ZipFile(io.BytesIO(z.read(item))) as nested:
+                        add("log4j_core", label+"!"+item.filename, "zip_inspeccion", "JndiLookup=" + ("SI" if "org/apache/logging/log4j/core/lookup/JndiLookup.class" in nested.namelist() else "NO"))
+        try:
+            if os.path.getsize(path)>256*1024*1024:
+                issue("archivo_java_grande"); return
+            with zipfile.ZipFile(path) as z: inspect(z,path)
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+            issue("archivo_java_no_inspeccionado")
     entries = 0
     while queue:
         if time.monotonic() >= deadline or entries >= 12000:
@@ -156,7 +186,16 @@ def collect(config):
                         break
                     name = entry.name.lower()
                     try:
-                        if name in NAMES and entry.is_file():
+                        if entry.is_file(follow_symlinks=False) and (name.endswith(".war") or (name.startswith("log4j-core") and name.endswith(".jar"))):
+                            archive(entry.path)
+                        elif entry.is_file(follow_symlinks=False) and name == "java":
+                            add("java_runtime", entry.path, "archivo")
+                        elif entry.is_file(follow_symlinks=False) and name in ("release", "release-notes"):
+                            with open(entry.path, "rb") as f: text = f.read(16384).decode("utf-8", "replace")
+                            for line in text.splitlines():
+                                if re.match(r'^(JAVA_VERSION|IMPLEMENTOR|SAPJVM_VERSION)=|^Apache Tomcat Version', line.strip(), re.I):
+                                    add("java_metadata" if name == "release" else "tomcat", entry.path, "metadata_archivo", line.strip())
+                        elif name in NAMES and entry.is_file():
                             add(name, entry.path, "archivo")
                         elif entry.is_dir(follow_symlinks=False):
                             if name in PRODUCT_DIRS:

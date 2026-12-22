@@ -13,6 +13,14 @@ import sys
 RULES_PATH = Path(__file__).with_name("sap_rules.json")
 RULESET = json.loads(RULES_PATH.read_text(encoding="utf-8"))
 
+JVM_MAP = json.loads(Path(__file__).with_name("sap_jvm_mapping.json").read_text(encoding="utf-8"))["mapping"]
+def enrich_java(obs):
+    if obs.get("name") not in ("java_runtime", "java_metadata"): return
+    text=obs.get("version_text", "")
+    match=re.search(r"\b[45678]\.1\.\d{3}\b", text)
+    if match and match.group() in JVM_MAP:
+        obs["version_text"] = text + " | Oracle equivalente: " + JVM_MAP[match.group()]["oracle"] + " | SAP Note " + JVM_MAP[match.group()]["note"]
+
 def release_info(obs, kind):
     # Do not interpret Windows file version as an SAP release or infer SAP_BASIS
     # from the kernel. GetVersionInfo must name the exact relevant executable.
@@ -99,7 +107,10 @@ def generate(payload, out, job):
     txtdir=out/"por_servidor"
     txtdir.mkdir(mode=0o700,exist_ok=True)
     stamp=dt.datetime.now(dt.timezone.utc).isoformat()
-    summaries=[]; findings=[]; components=[]; records=[]
+    summaries=[]; findings=[]; components=[]; records=[]; b1rows=[]
+    import importlib.util
+    spec=importlib.util.spec_from_file_location("sap_b1_correlation",Path(__file__).with_name("sap_b1_correlation.py"))
+    b1=importlib.util.module_from_spec(spec); spec.loader.exec_module(b1)
     rules=RULESET["rules"]
     for host in payload["hosts"]:
         raw=host["raw"]
@@ -115,6 +126,7 @@ def generate(payload, out, job):
         rows=[]
         all_obs=raw.get("observations", [])
         for obs in all_obs:
+            enrich_java(obs)
             kind="hana" if obs.get("name","").startswith("hdb") else "kernel"
             branch,patch=release_info(obs,kind)
             components.append(dict(base,componente=obs.get("name",""),sid=obs.get("sid",""),
@@ -133,6 +145,9 @@ def generate(payload, out, job):
                          evidencia_componentes=evidence_text[:24000],accion=rule["action"],
                          fuente=rule["source"],url_nota=rule["note_url"])
                 rows.append(row); findings.append(row)
+        extra=b1.correlate(raw)
+        for cve in extra["cves"]:
+            b1rows.append(dict(base,cve=cve,nota_sap="3131740",estado=extra["estado"],release=extra["release"],detalle=json.dumps(extra,ensure_ascii=False)))
         reason=raw.get("reason","")
         errors=raw.get("errors",[])
         summaries.append(dict(base,motivo=reason,observaciones=len(all_obs),errores=len(errors),
@@ -153,9 +168,11 @@ def generate(payload, out, job):
                      "Estado: "+row["estado"],"Version(es): "+row["version_observada"],
                      "Evidencia: "+row["evidencia_componentes"],"Versiones publicadas: "+row["versiones_publicadas"],
                      "Accion: "+row["accion"],"Fuente: "+row["fuente"],"Nota: "+row["url_nota"]]
+        body += ["", "SAP B1 / LOG4J - NOTAS 3131740, 3131789, 3600728", json.dumps(extra,ensure_ascii=False,indent=2)]
         atomic_text(txtdir/filename,"\n".join(body)+"\n")
-        records.append({"metadata":base,"raw":raw,"correlation":rows})
+        records.append({"metadata":base,"raw":raw,"correlation":rows,"sap_b1":extra})
     basefields=["job","fecha_utc","cliente","nube","alias","ip","plataforma","cobertura","evidencia_txt"]
+    write_csv(out/"hallazgos_sap_b1.csv",basefields+["cve","nota_sap","estado","release","detalle"],b1rows)
     write_csv(out/"resumen.csv",basefields+["motivo","observaciones","errores","coincidencias","requieren_validacion"],summaries)
     write_csv(out/"hallazgos.csv",basefields+["nota_sap","cve","cvss_nota","producto","estado","version_observada","versiones_publicadas","evidencia_componentes","accion","fuente","url_nota"],findings)
     write_csv(out/"componentes.csv",basefields+["componente","sid","instancia","ruta","fuente_version","version_observada","release_identificado","patch_revision_observada"],components)
