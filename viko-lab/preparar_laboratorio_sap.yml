@@ -1,0 +1,69 @@
+---
+- name: VIKO | Preparar laboratorio SAP sintetico
+  hosts: all:!localhost
+  gather_facts: false
+  serial: 1
+  vars:
+    vuln_access_mode: auto
+    vuln_use_vault: true
+    lab_allowed:
+      - gcp_viko_trend
+      - huawei_viko_new_pruebas_seguridad
+    lab_files: "{{ lookup('file', playbook_dir + '/fixtures/manifest.json') | from_json }}"
+  pre_tasks:
+    - ansible.builtin.assert:
+        that:
+          - ansible_limit | default('') | trim | length > 0
+          - ansible_play_hosts_all | difference(lab_allowed) | length == 0
+          - not ansible_check_mode
+        fail_msg: Laboratorio restringido a los dos alias autorizados.
+      any_errors_fatal: true
+    - ansible.builtin.import_tasks: ../viko-recon/tasks/assessment_scope.yml
+  tasks:
+    - ansible.builtin.include_tasks: ../viko-recon/tasks/vault_accesos.yml
+      no_log: true
+    - ansible.builtin.assert:
+        that:
+          - (_viko_access.family == 'windows' and inventory_hostname == 'gcp_viko_trend') or (_viko_access.family == 'linux' and inventory_hostname == 'huawei_viko_new_pruebas_seguridad')
+    - name: Linux | directorio nuevo exclusivo por job
+      when: _viko_access.family == 'linux'
+      become: true
+      block:
+        - ansible.builtin.command: "mktemp -d /opt/viko-sap-lab-{{ awx_job_id | int }}-XXXXXXXX"
+          register: lab_linux
+        - ansible.builtin.copy:
+            src: "{{ playbook_dir }}/fixtures/{{ item.key }}"
+            dest: "{{ lab_linux.stdout }}/{{ item.key }}"
+            mode: '0600'
+          loop: "{{ lab_files | dict2items }}"
+        - ansible.builtin.stat:
+            path: "{{ lab_linux.stdout }}/{{ item.key }}"
+            checksum_algorithm: sha256
+          loop: "{{ lab_files | dict2items }}"
+          register: lab_linux_hash
+        - ansible.builtin.assert:
+            that: item.stat.checksum == item.item.value
+          loop: "{{ lab_linux_hash.results }}"
+    - name: Windows | directorio nuevo exclusivo por job
+      when: _viko_access.family == 'windows'
+      block:
+        - ansible.windows.win_shell: |
+            $ErrorActionPreference = 'Stop'
+            $p = Join-Path 'C:/' ('VIKO-SAP-LAB-{{ awx_job_id | int }}-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $p -ErrorAction Stop | Out-Null
+            Write-Output $p
+          register: lab_win
+        - ansible.windows.win_copy:
+            src: "{{ playbook_dir }}/fixtures/{{ item.key }}"
+            dest: "{{ lab_win.stdout | trim }}\\{{ item.key }}"
+          loop: "{{ lab_files | dict2items }}"
+        - ansible.windows.win_stat:
+            path: "{{ lab_win.stdout | trim }}\\{{ item.key }}"
+            checksum_algorithm: sha256
+          loop: "{{ lab_files | dict2items }}"
+          register: lab_win_hash
+        - ansible.builtin.assert:
+            that: item.stat.checksum | lower == item.item.value
+          loop: "{{ lab_win_hash.results }}"
+    - ansible.builtin.debug:
+        msg: "LABORATORIO_SINTETICO_LISTO={{ lab_win.stdout | trim if _viko_access.family == 'windows' else lab_linux.stdout }}; SHA256_VERIFICADO=SI; REINICIO=NO"

@@ -1,0 +1,8 @@
+{
+  "log4j-core-2.7.jar": "d0801b05388813268e0e9dcb4a155c1965631f61a80c98a213d33f539721ee92",
+  "clean-log4j-core-2.7.jar": "fd8906ccdd7548b1af4f3497c81c65eed60597fbc0e87d2d8ff90102bc2714da",
+  "corrupt.jar": "f3ca1e0f34cc9e6a94ed341f8bec538f601ef49346baecd70494cf849d128db9",
+  "ExtensionManager.war": "3a48c2c54249b2666de7c54fd19d807340a800928ee6f57d2afd8f10788b7fa1",
+  "LicenseControlCenter.war": "3a48c2c54249b2666de7c54fd19d807340a800928ee6f57d2afd8f10788b7fa1",
+  "ServiceLayerController.war": "3a48c2c54249b2666de7c54fd19d807340a800928ee6f57d2afd8f10788b7fa1"
+}
