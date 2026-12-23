@@ -1,0 +1,25 @@
+---
+- name: Linux | verificar directorio
+  ansible.builtin.stat:
+    path: "{{ cycle_root }}"
+    follow: false
+  become: true
+  register: lr
+  when: _viko_access.family == 'linux'
+- name: Windows | verificar directorio
+  ansible.windows.win_stat:
+    path: "{{ cycle_root }}"
+    follow: false
+  register: wr
+  when: _viko_access.family == 'windows'
+- ansible.builtin.assert:
+    that:
+      - rootstat.isdir | default(false)
+      - not rootstat.islnk | default(false)
+      - not rootstat.isjunction | default(false)
+  vars:
+    rootstat: "{{ wr.stat if _viko_access.family == 'windows' else lr.stat }}"
+- ansible.builtin.include_tasks: lab_file_tasks.yml
+  loop: "{{ cycle_manifest }}"
+  loop_control:
+    loop_var: fixture

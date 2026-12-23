@@ -1,0 +1,30 @@
+---
+- name: VIKO | Ciclo de archivos sinteticos SAP
+  hosts: all:!localhost
+  gather_facts: false
+  serial: 1
+  vars:
+    vuln_access_mode: auto
+    vuln_use_vault: true
+    lab_action: audit
+    lab_snapshot_confirmed: false
+  pre_tasks:
+    - ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ansible_limit | default('') | trim | length > 0
+          - ansible_play_hosts_all | difference(['gcp_viko_trend','huawei_viko_new_pruebas_seguridad']) | length == 0
+          - lab_action in ['audit','mitigate','restore']
+          - lab_action == 'audit' or lab_snapshot_confirmed | bool
+      any_errors_fatal: true
+    - ansible.builtin.import_tasks: ../viko-recon/tasks/assessment_scope.yml
+  tasks:
+    - ansible.builtin.include_tasks: ../viko-recon/tasks/vault_accesos.yml
+      no_log: true
+    - ansible.builtin.assert:
+        that:
+          - (_viko_access.family == 'windows' and inventory_hostname == 'gcp_viko_trend') or (_viko_access.family == 'linux' and inventory_hostname == 'huawei_viko_new_pruebas_seguridad')
+    - ansible.builtin.include_tasks: lab_cycle_tasks.yml
+      vars:
+        cycle_root: "{{ 'C:/VIKO-SAP-LAB-2778-d83c4053d0584f6086f4a6a3b7ebe3c6' if inventory_hostname == 'gcp_viko_trend' else '/opt/viko-sap-lab-2778-VzKTc4D1' }}"
+        cycle_manifest: "{{ lookup('file', playbook_dir + '/validated/manifest.json') | from_json }}"

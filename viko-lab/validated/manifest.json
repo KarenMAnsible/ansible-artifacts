@@ -1,0 +1,38 @@
+[
+  {
+    "name": "log4j-core-2.7.jar",
+    "original": "d0801b05388813268e0e9dcb4a155c1965631f61a80c98a213d33f539721ee92",
+    "mitigated": "fd8906ccdd7548b1af4f3497c81c65eed60597fbc0e87d2d8ff90102bc2714da",
+    "status": "PRESENTE"
+  },
+  {
+    "name": "clean-log4j-core-2.7.jar",
+    "original": "fd8906ccdd7548b1af4f3497c81c65eed60597fbc0e87d2d8ff90102bc2714da",
+    "mitigated": "fd8906ccdd7548b1af4f3497c81c65eed60597fbc0e87d2d8ff90102bc2714da",
+    "status": "AUSENTE"
+  },
+  {
+    "name": "corrupt.jar",
+    "original": "f3ca1e0f34cc9e6a94ed341f8bec538f601ef49346baecd70494cf849d128db9",
+    "mitigated": "f3ca1e0f34cc9e6a94ed341f8bec538f601ef49346baecd70494cf849d128db9",
+    "status": "ERROR_INSPECCION"
+  },
+  {
+    "name": "ExtensionManager.war",
+    "original": "3a48c2c54249b2666de7c54fd19d807340a800928ee6f57d2afd8f10788b7fa1",
+    "mitigated": "245ad9fb2e318b337252f4b2adaab2b2c9d34786a9a3a923270060f139f3f19c",
+    "status": "PRESENTE"
+  },
+  {
+    "name": "LicenseControlCenter.war",
+    "original": "3a48c2c54249b2666de7c54fd19d807340a800928ee6f57d2afd8f10788b7fa1",
+    "mitigated": "245ad9fb2e318b337252f4b2adaab2b2c9d34786a9a3a923270060f139f3f19c",
+    "status": "PRESENTE"
+  },
+  {
+    "name": "ServiceLayerController.war",
+    "original": "3a48c2c54249b2666de7c54fd19d807340a800928ee6f57d2afd8f10788b7fa1",
+    "mitigated": "245ad9fb2e318b337252f4b2adaab2b2c9d34786a9a3a923270060f139f3f19c",
+    "status": "PRESENTE"
+  }
+]

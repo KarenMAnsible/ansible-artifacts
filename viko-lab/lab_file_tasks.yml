@@ -1,0 +1,60 @@
+---
+- ansible.builtin.stat:
+    path: "{{ cycle_root }}/{{ fixture.name }}"
+    checksum_algorithm: sha256
+    follow: false
+  become: true
+  register: ls
+  when: _viko_access.family == 'linux'
+- ansible.windows.win_stat:
+    path: "{{ cycle_root }}/{{ fixture.name }}"
+    checksum_algorithm: sha256
+    follow: false
+  register: ws
+  when: _viko_access.family == 'windows'
+- ansible.builtin.set_fact:
+    lab_before: "{{ ws.stat if _viko_access.family == 'windows' else ls.stat }}"
+- ansible.builtin.assert:
+    that:
+      - lab_before.isreg | default(false)
+      - not lab_before.islnk | default(false)
+      - not lab_before.isjunction | default(false)
+      - lab_before.nlink | default(1) == 1
+      - lab_before.checksum in [fixture.original, fixture.mitigated]
+- name: Linux | sustituir exclusivamente fixture conocido
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/{{ 'validated' if lab_action == 'mitigate' else 'fixtures' }}/{{ fixture.name }}"
+    dest: "{{ cycle_root }}/{{ fixture.name }}"
+    mode: '0600'
+  become: true
+  when: _viko_access.family == 'linux' and lab_action != 'audit' and fixture.status == 'PRESENTE'
+- name: Windows | sustituir exclusivamente fixture conocido
+  ansible.windows.win_copy:
+    src: "{{ playbook_dir }}/{{ 'validated' if lab_action == 'mitigate' else 'fixtures' }}/{{ fixture.name }}"
+    dest: "{{ cycle_root }}/{{ fixture.name }}"
+  when: _viko_access.family == 'windows' and lab_action != 'audit' and fixture.status == 'PRESENTE'
+- ansible.builtin.stat:
+    path: "{{ cycle_root }}/{{ fixture.name }}"
+    checksum_algorithm: sha256
+  become: true
+  register: la
+  when: _viko_access.family == 'linux'
+- ansible.windows.win_stat:
+    path: "{{ cycle_root }}/{{ fixture.name }}"
+    checksum_algorithm: sha256
+  register: wa
+  when: _viko_access.family == 'windows'
+- ansible.builtin.set_fact:
+    lab_after: "{{ wa.stat.checksum if _viko_access.family == 'windows' else la.stat.checksum }}"
+- ansible.builtin.assert:
+    that:
+      - lab_after == (fixture.mitigated if lab_action == 'mitigate' else (fixture.original if lab_action == 'restore' else lab_before.checksum))
+- ansible.builtin.debug:
+    msg:
+      archivo: "{{ fixture.name }}"
+      sha256_antes: "{{ lab_before.checksum }}"
+      sha256_despues: "{{ lab_after }}"
+      estado: "{{ 'AUSENTE' if fixture.status == 'PRESENTE' and lab_after == fixture.mitigated else fixture.status }}"
+      cambio: "{{ lab_before.checksum != lab_after }}"
+      reinicio_so: 'NO'
+      reinicio_servicio: 'NO_APLICA_LABORATORIO'
