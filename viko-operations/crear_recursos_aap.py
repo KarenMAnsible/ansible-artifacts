@@ -12,7 +12,7 @@ api = env_api()
 
 ORG = 2
 EE = 2
-SCM_CREDENTIAL = 3
+SCM_CREDENTIAL = None
 
 def ensure(resource, name, payload, filters=None):
     path = api.endpoint(resource)
@@ -58,19 +58,19 @@ def ensure(resource, name, payload, filters=None):
 
 print("=== VIKO CLOUD POWER MANAGEMENT ===")
 
-source = api.detail("projects", 9)
+source = api.detail("projects", 17)
 
 if (
     source.get("organization") != ORG
     or source.get("scm_type") != "git"
     or source.get("credential") != SCM_CREDENTIAL
-    or source.get("scm_branch") != "main"
+    or source.get("scm_branch") not in ("", "main")
 ):
     raise RuntimeError("Proyecto fuente no coincide")
 
 scm_url = source.get("scm_url")
 
-if not scm_url:
+if scm_url != "https://github.com/KarenMAnsible/ansible-artifacts.git":
     raise RuntimeError("URL SCM no disponible")
 
 project = ensure(
