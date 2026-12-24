@@ -1,0 +1,53 @@
+---
+- name: VIKO Azure Power Management
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - ../config/power_policy.yml
+    - ../config/azure_servers.yml
+
+  tasks:
+
+    - name: Identificar servidores Azure configurados
+      ansible.builtin.set_fact:
+        cloud_targets: >-
+          {{
+            azure_servers
+            | selectattr('enabled', 'equalto', true)
+            | list
+          }}
+
+    - name: Validar limite de servidores
+      ansible.builtin.assert:
+        that:
+          - cloud_targets | length <= cloud_power_policy.max_targets_per_job
+        fail_msg: "Limite de servidores excedido"
+
+    - name: Consultar servidor Azure
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/azure_engine.py"
+        stdin: >-
+          {{
+            {
+              'policy': cloud_power_policy,
+              'target': azure_power_defaults | combine(item),
+              'action': 'validate'
+            } | to_json
+          }}
+      loop: "{{ cloud_targets }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: cloud_execution
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Procesar resultados
+      ansible.builtin.include_tasks:
+        file: ../common/process_results.yml
+      vars:
+        cloud_provider: azure

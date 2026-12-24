@@ -1,0 +1,51 @@
+---
+- name: Inicializar resultados Cloud
+  ansible.builtin.set_fact:
+    cloud_results: []
+
+- name: Procesar respuestas de los motores
+  ansible.builtin.include_tasks:
+    file: parse_result.yml
+  loop: "{{ cloud_execution.results | default([]) }}"
+  loop_control:
+    loop_var: execution_item
+    label: "Resultado Cloud"
+  no_log: true
+
+- name: Construir resumen Cloud
+  ansible.builtin.set_fact:
+    cloud_summary:
+      provider: "{{ cloud_provider }}"
+      job_id: "{{ awx_job_id | default(tower_job_id | default('local')) }}"
+      action: validate
+      targets: "{{ cloud_targets | length }}"
+      status: >-
+        {{
+          'no_targets'
+          if cloud_targets | length == 0
+          else (
+            'error'
+            if cloud_results
+               | rejectattr('status', 'equalto', 'validated')
+               | list | length > 0
+            else 'validated'
+          )
+        }}
+      results: "{{ cloud_results }}"
+
+- name: Mostrar resumen Cloud
+  ansible.builtin.debug:
+    var: cloud_summary
+
+- name: Registrar estadisticas AAP
+  ansible.builtin.set_stats:
+    data:
+      viko_cloud_summary: "{{ cloud_summary }}"
+    per_host: false
+
+- name: Confirmar resultado de validacion
+  ansible.builtin.assert:
+    that:
+      - cloud_summary.status in ['validated', 'no_targets']
+    fail_msg: "La validacion Cloud presenta errores"
+    success_msg: "Proceso Cloud finalizado"

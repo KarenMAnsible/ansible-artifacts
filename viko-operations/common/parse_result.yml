@@ -1,0 +1,42 @@
+---
+- name: Interpretar respuesta del motor
+  block:
+
+    - name: Convertir respuesta JSON
+      ansible.builtin.set_fact:
+        parsed_result: "{{ execution_item.stdout | from_json }}"
+
+    - name: Validar estructura de respuesta
+      ansible.builtin.assert:
+        that:
+          - parsed_result is mapping
+          - parsed_result.status is defined
+
+    - name: Registrar resultado
+      ansible.builtin.set_fact:
+        cloud_results: >-
+          {{
+            cloud_results + [
+              parsed_result | combine({
+                'return_code': execution_item.rc | default(1),
+                'status': (
+                  parsed_result.status
+                  if execution_item.rc | default(1) == 0
+                  else 'error'
+                )
+              })
+            ]
+          }}
+
+  rescue:
+
+    - name: Registrar respuesta invalida
+      ansible.builtin.set_fact:
+        cloud_results: >-
+          {{
+            cloud_results + [{
+              'provider': cloud_provider,
+              'status': 'error',
+              'message': 'Respuesta del motor invalida o incompleta'
+            }]
+          }}

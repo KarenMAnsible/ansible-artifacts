@@ -1,0 +1,41 @@
+---
+cloud_power_policy:
+  version: "1.0"
+  timezone: America/Mexico_City
+
+  default_action: validate
+  production_enabled: false
+
+  require_explicit_target: true
+  require_account_validation: true
+  require_authorization: true
+  require_schedule_validation: true
+
+  allow_force_stop: false
+  allow_terminate: false
+  allow_delete: false
+  allow_restart: false
+
+  verify_initial_state: true
+  verify_final_state: true
+
+  max_targets_per_job: 1
+  operation_timeout_seconds: 600
+  polling_interval_seconds: 15
+
+  notifications:
+    lark_enabled: true
+    notify_success: true
+    notify_failure: true
+    notify_already_in_state: true
+
+  evidence:
+    enabled: true
+    format: txt
+    include_job_id: true
+    include_initial_state: true
+    include_final_state: true
+    include_timestamp: true
+    include_provider: true
+    include_target: true
+    include_credentials: false
