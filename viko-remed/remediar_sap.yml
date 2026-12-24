@@ -2,24 +2,24 @@
 - name: VIKO | Remediacion SAP
   hosts: all:!localhost
   gather_facts: false
-  serial: 3
+  serial: 1
   ignore_unreachable: true
   vars:
     vuln_access_mode: auto
     vuln_use_vault: true
     remed_kind: sap
     remed_dir: "/viko-reportes/TXT/remediacion/sap/job_{{ awx_job_id | mandatory }}"
-    sap_approval: "{{ (lookup('file', playbook_dir + '/controlled/sap_log4j_approvals.json') | from_json).get(inventory_hostname, {}) }}"
+    sap_approval: {action: audit}
   pre_tasks:
     - name: Validar alcance y lote homogéneo
       ansible.builtin.assert:
         that:
           - not ansible_check_mode
           - ansible_limit | default('') | trim | length > 0
-          - ansible_play_hosts_all | length <= 20
+          - ansible_play_hosts_all == ['huawei_viko_new_airquality_suse']
           - ansible_play_hosts_all | intersect(groups.get('assessment_linux_key', [])) | length in [0, ansible_play_hosts_all | length]
           - vuln_use_vault | bool
-        fail_msg: Usar Limit explícito de hasta 20 hosts, PASS o KEY por job.
+        fail_msg: Piloto exclusivo AIRQUALITY.
       any_errors_fatal: true
     - ansible.builtin.import_tasks: ../viko-recon/tasks/assessment_scope.yml
     - name: Verificar escritura persistente antes de intervenir
