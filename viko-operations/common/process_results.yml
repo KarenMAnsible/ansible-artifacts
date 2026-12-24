@@ -43,6 +43,68 @@
       viko_cloud_summary: "{{ cloud_summary }}"
     per_host: false
 
+- name: Inicializar estado de notificacion
+  ansible.builtin.set_fact:
+    cloud_notification_status: pending
+
+- name: Generar evidencia inicial
+  ansible.builtin.include_tasks:
+    file: write_evidence.yml
+
+- name: Enviar notificacion Cloud
+  ansible.builtin.include_tasks:
+    file: notify_lark.yml
+  when: cloud_power_policy.notifications.lark_enabled | bool
+
+- name: Actualizar evidencia con resultado Lark
+  ansible.builtin.copy:
+    dest: "{{ cloud_report_file }}"
+    mode: '0640'
+    content: |
+      ==================================================
+      VIKO - CLOUD POWER MANAGEMENT
+      ==================================================
+
+      Proveedor: {{ cloud_summary.provider | upper }}
+      Job AAP: {{ cloud_summary.job_id }}
+      Fecha UTC: {{ cloud_report_timestamp }}
+      Operacion: {{ cloud_summary.action }}
+      Resultado: {{ cloud_summary.status | upper }}
+      Servidores: {{ cloud_summary.targets }}
+      Notificacion Lark: {{ cloud_notification_status }}
+
+      ==================================================
+      RESULTADOS
+      ==================================================
+
+      {% for result in cloud_summary.results %}
+      Servidor: {{ result.target | default('No identificado') }}
+      Estado inicial: {{ result.initial_state | default('N/D') }}
+      Estado final: {{ result.final_state | default('N/D') }}
+      Resultado: {{ result.status }}
+      Detalle: {{ result.message | default('Sin observaciones') }}
+
+      {% else %}
+      No existen servidores habilitados.
+      {% endfor %}
+
+      ==================================================
+      DATOS ESTRUCTURADOS
+      ==================================================
+
+      {{ cloud_summary | to_nice_json }}
+
+      ==================================================
+      FIN DEL REPORTE
+      ==================================================
+
+- name: Registrar evidencia y notificacion en AAP
+  ansible.builtin.set_stats:
+    data:
+      viko_cloud_evidence: "{{ cloud_report_file }}"
+      viko_cloud_notification: "{{ cloud_notification_status }}"
+    per_host: false
+
 - name: Confirmar resultado de validacion
   ansible.builtin.assert:
     that:

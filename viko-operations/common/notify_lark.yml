@@ -1,0 +1,46 @@
+---
+- name: Construir notificacion Cloud
+  ansible.builtin.set_fact:
+    cloud_lark_message: |
+      VIKO | Cloud Power Management
+
+      Proveedor: {{ cloud_summary.provider | upper }}
+      Job AAP: {{ cloud_summary.job_id }}
+      Operacion: {{ cloud_summary.action }}
+      Resultado: {{ cloud_summary.status | upper }}
+      Servidores: {{ cloud_summary.targets }}
+
+      {% for result in cloud_summary.results %}
+      Servidor: {{ result.target | default('No identificado') }}
+      Estado inicial: {{ result.initial_state | default('N/D') }}
+      Estado final: {{ result.final_state | default('N/D') }}
+      Resultado: {{ result.status }}
+      {% if result.message is defined %}
+      Detalle: {{ result.message }}
+      {% endif %}
+      {% endfor %}
+
+- name: Enviar notificacion a Lark
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../Monitoreo_SSH_Lark_AAP/scripts/ssh_lark_report.py"
+      - send
+    stdin: "{{ cloud_lark_message }}"
+  register: cloud_lark_delivery
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Registrar estado de notificacion
+  ansible.builtin.set_fact:
+    cloud_notification_status: >-
+      {{
+        'sent'
+        if cloud_lark_delivery.rc | default(1) == 0
+        else 'failed'
+      }}
+
+- name: Mostrar estado de notificacion
+  ansible.builtin.debug:
+    msg: "Notificacion Lark: {{ cloud_notification_status }}"
