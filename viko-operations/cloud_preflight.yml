@@ -1,0 +1,85 @@
+---
+- name: VIKO Cloud Power Management - Preflight
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Validar dependencias AWS y Azure
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "-c"
+          - |
+            import importlib
+            import json
+
+            modules = [
+                "boto3",
+                "botocore",
+                "azure.identity",
+                "azure.mgmt.compute",
+                "azure.mgmt.resource",
+                "requests"
+            ]
+
+            results = {}
+
+            for name in modules:
+                try:
+                    module = importlib.import_module(name)
+                    results[name] = {
+                        "status": "OK",
+                        "version": getattr(
+                            module, "__version__", "N/A"
+                        )
+                    }
+                except Exception as exc:
+                    results[name] = {
+                        "status": "ERROR",
+                        "error": str(exc)
+                    }
+
+            print(json.dumps(results))
+      register: cloud_dependencies
+      changed_when: false
+
+    - name: Mostrar resultado
+      ansible.builtin.debug:
+        msg: "{{ cloud_dependencies.stdout | from_json }}"
+
+    - name: Validar modulos cloud
+      ansible.builtin.command:
+        argv:
+          - ansible-doc
+          - -t
+          - module
+          - "{{ item }}"
+      loop:
+        - amazon.aws.ec2_instance
+        - amazon.aws.ec2_instance_info
+        - azure.azcollection.azure_rm_virtualmachine
+        - azure.azcollection.azure_rm_virtualmachine_info
+      register: cloud_modules
+      changed_when: false
+      failed_when: false
+
+    - name: Confirmar disponibilidad de modulos
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+        success_msg: "{{ item.item }} disponible"
+        fail_msg: "{{ item.item }} no disponible"
+      loop: "{{ cloud_modules.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Confirmar dependencias Python
+      ansible.builtin.assert:
+        that:
+          - item.value.status == "OK"
+        success_msg: "{{ item.key }} disponible"
+        fail_msg: "{{ item.key }} no disponible"
+      loop: "{{ cloud_dependencies.stdout | from_json | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"

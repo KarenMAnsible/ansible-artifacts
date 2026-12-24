@@ -1,0 +1,13 @@
+---
+aws_servers:
+  - name: Viko Prod_1
+    enabled: false
+    account_id: ""
+    region: ""
+    instance_id: ""
+    timezone: America/Mexico_City
+    shutdown_time: "23:00"
+    automatic_start: false
+    automatic_stop: true
+    schedule_days: []
+    force_stop: false

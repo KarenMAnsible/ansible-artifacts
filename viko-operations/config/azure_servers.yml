@@ -1,0 +1,10 @@
+---
+azure_servers: []
+
+azure_power_defaults:
+  enabled: false
+  timezone: America/Mexico_City
+  startup_time: "08:30"
+  automatic_start: true
+  automatic_stop: false
+  schedule_days: []
