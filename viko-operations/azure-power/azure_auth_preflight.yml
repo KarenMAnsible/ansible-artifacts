@@ -1,0 +1,91 @@
+---
+- name: VIKO Azure - Validacion de autenticacion
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+
+    - name: Validar autenticacion del Service Principal
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "-c"
+          - |
+            import os
+            import json
+            from azure.identity import ClientSecretCredential
+
+            fields = {
+                "subscription": "AZURE_SUBSCRIPTION_ID",
+                "tenant": "AZURE_TENANT",
+                "client": "AZURE_CLIENT_ID",
+                "secret": "AZURE_SECRET"
+            }
+
+            present = {
+                key: bool(os.environ.get(value))
+                for key, value in fields.items()
+            }
+
+            result = {
+                "variables_present": present,
+                "authentication": "not_attempted",
+                "cloud_operations": 0
+            }
+
+            if all(present.values()):
+                try:
+                    credential = ClientSecretCredential(
+                        tenant_id=os.environ["AZURE_TENANT"],
+                        client_id=os.environ["AZURE_CLIENT_ID"],
+                        client_secret=os.environ["AZURE_SECRET"]
+                    )
+
+                    token = credential.get_token(
+                        "https://management.azure.com/.default"
+                    )
+
+                    result["authentication"] = (
+                        "successful" if token.token else "failed"
+                    )
+
+                    credential.close()
+
+                except Exception as exc:
+                    result["authentication"] = "failed"
+                    result["error_type"] = type(exc).__name__
+
+            print(json.dumps(result))
+      register: azure_auth_raw
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Verificar respuesta del diagnostico
+      ansible.builtin.assert:
+        that:
+          - azure_auth_raw.rc == 0
+          - azure_auth_raw.stdout | length > 0
+        fail_msg: "El diagnostico no devolvio una respuesta valida"
+
+    - name: Procesar resultado seguro
+      ansible.builtin.set_fact:
+        azure_auth_result: "{{ azure_auth_raw.stdout | from_json }}"
+      no_log: true
+
+    - name: Mostrar resultado de autenticacion
+      ansible.builtin.debug:
+        var: azure_auth_result
+
+    - name: Registrar artefactos de autenticacion
+      ansible.builtin.set_stats:
+        data:
+          viko_azure_auth: "{{ azure_auth_result }}"
+
+    - name: Confirmar autenticacion satisfactoria
+      ansible.builtin.assert:
+        that:
+          - azure_auth_result.authentication == 'successful'
+        fail_msg: "Autenticacion Azure pendiente o fallida"
+        success_msg: "Autenticacion Azure satisfactoria"
