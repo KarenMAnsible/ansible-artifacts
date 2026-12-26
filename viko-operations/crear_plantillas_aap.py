@@ -15,7 +15,23 @@ api = env_api()
 PROJECT = 48
 INVENTORY = 6
 EE = 2
-LARK = 30
+ORGANIZATION = 2
+
+LARK_AWS = 30
+AZURE_AGROINDUS = 31
+LARK_AZURE = 32
+
+credential_definitions = {
+    LARK_AWS: (
+        "Lark - AWS Power Management", 33
+    ),
+    AZURE_AGROINDUS: (
+        "Azure - Cloud Power AGROINDUS", 10
+    ),
+    LARK_AZURE: (
+        "Lark - Azure Power Management", 33
+    )
+}
 
 templates = [
     {
@@ -24,7 +40,9 @@ templates = [
             "Gestion controlada AWS. "
             "Modo consulta exclusivamente."
         ),
-        "playbook": "viko-operations/aws-power/aws_power.yml"
+        "playbook": "viko-operations/aws-power/aws_power.yml",
+        "timeout": 900,
+        "credential_ids": {LARK_AWS}
     },
     {
         "name": "VIKO - Azure Power Management",
@@ -32,9 +50,42 @@ templates = [
             "Gestion controlada Azure. "
             "Modo consulta exclusivamente."
         ),
-        "playbook": "viko-operations/azure-power/azure_power.yml"
+        "playbook": "viko-operations/azure-power/azure_power.yml",
+        "timeout": 900,
+        "credential_ids": {
+            AZURE_AGROINDUS,
+            LARK_AZURE
+        }
+    },
+    {
+        "name": "VIKO - Azure Auth Preflight",
+        "description": (
+            "Validacion segura de autenticacion Azure AGROINDUS"
+        ),
+        "playbook": (
+            "viko-operations/azure-power/azure_auth_preflight.yml"
+        ),
+        "timeout": 300,
+        "credential_ids": {AZURE_AGROINDUS}
     }
 ]
+
+# Validar identidades antes de modificar recursos.
+
+for cid, (name, ctype) in credential_definitions.items():
+
+    credential = api.detail("credentials", cid)
+
+    if (
+        credential["name"] != name
+        or credential["credential_type"] != ctype
+        or credential["organization"] != ORGANIZATION
+    ):
+        raise SystemExit(
+            f"Credencial inesperada: {cid}"
+        )
+
+print("Credenciales verificadas")
 
 project = api.detail("projects", PROJECT)
 
@@ -76,21 +127,27 @@ print("Revision:", revision)
 
 for definition in templates:
 
+    expected_ids = definition["credential_ids"]
+
     payload = {
-        **definition,
+        key: value
+        for key, value in definition.items()
+        if key != "credential_ids"
+    }
+
+    payload.update({
         "job_type": "run",
         "inventory": INVENTORY,
         "project": PROJECT,
         "execution_environment": EE,
         "forks": 1,
-        "timeout": 900,
         "allow_simultaneous": False,
         "ask_variables_on_launch": False,
         "ask_inventory_on_launch": False,
         "ask_credential_on_launch": False,
         "ask_limit_on_launch": False,
         "survey_enabled": False
-    }
+    })
 
     template = api.named(
         "job_templates",
@@ -135,7 +192,7 @@ for definition in templates:
             f"Configuracion diferente: {differences}"
         )
 
-    if template.get("extra_vars", "").strip() not in (
+    if (template.get("extra_vars") or "").strip() not in (
         "", "{}", "---"
     ):
         raise SystemExit(
@@ -153,30 +210,34 @@ for definition in templates:
         for credential in credentials
     }
 
-    unexpected = current_ids - {LARK}
+    unexpected = current_ids - expected_ids
 
     if unexpected:
         raise SystemExit(
             f"Credenciales inesperadas: {unexpected}"
         )
 
-    if LARK not in current_ids:
+    missing = expected_ids - current_ids
+
+    if missing:
 
         api.capability(
             credential_path,
             method="POST"
         )
 
-        api.post(
-            credential_path,
-            {"id": LARK}
-        )
+        for cid in sorted(missing):
+
+            api.post(
+                credential_path,
+                {"id": cid}
+            )
 
     credentials = api.listing(credential_path)
 
-    if {c["id"] for c in credentials} != {LARK}:
+    if {c["id"] for c in credentials} != expected_ids:
         raise SystemExit(
-            "No se pudo verificar la credencial Lark"
+            "No se pudieron verificar las credenciales"
         )
 
     print("-----------------------------------")
@@ -189,8 +250,11 @@ for definition in templates:
     print("Timeout:", template["timeout"])
     print("Survey:", template["survey_enabled"])
     print("Simultaneos:", template["allow_simultaneous"])
-    print("Credencial Lark: verificada")
-    print("Modo: consulta")
+
+    for c in credentials:
+        print("Credencial:", c["id"], c["name"])
+
+    print("Modo configurado: consulta o diagnostico")
     print("-----------------------------------")
 
 print("APROVISIONAMIENTO COMPLETADO")
