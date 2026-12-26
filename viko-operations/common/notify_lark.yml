@@ -20,6 +20,12 @@
       Estado inicial: {{ result.initial_state | default('N/D') }}
       Estado final: {{ result.final_state | default('N/D') }}
       Resultado: {{ result.status }}
+      {% if result.request_status is defined %}
+      Estado de solicitud: {{ result.request_status }}
+      {% endif %}
+      {% if result.last_known_state is defined %}
+      Ultimo estado conocido: {{ result.last_known_state }}
+      {% endif %}
       {% if result.message is defined %}
       Detalle: {{ result.message }}
       {% endif %}

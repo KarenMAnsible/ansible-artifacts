@@ -1,0 +1,102 @@
+---
+- name: Inicializar caso de prueba
+  ansible.builtin.set_fact:
+    awx_job_id: "{{ 900001 + test_index }}"
+    awx_job_launch_type: "{{ test_case.launch_type }}"
+    cloud_provider: "{{ test_case.provider }}"
+    cloud_action: "{{ test_case.action }}"
+    cloud_targets: "{{ test_case.targets }}"
+    cloud_batch_failure: {}
+    test_job_failed: false
+
+- name: Preparar respuesta simulada Azure
+  ansible.builtin.set_fact:
+    azure_batch_raw:
+      rc: "{{ test_case.rc }}"
+      stdout: "{{ test_case.response | to_json }}"
+  when: cloud_provider == 'azure'
+
+- name: Ejecutar adaptador real Azure
+  ansible.builtin.include_tasks:
+    file: ../azure-power/azure_batch_results.yml
+  when: cloud_provider == 'azure'
+
+- name: Inicializar respuesta AWS
+  ansible.builtin.set_fact:
+    cloud_execution:
+      results: []
+  when: cloud_provider == 'aws'
+
+- name: Preparar respuesta simulada AWS
+  ansible.builtin.set_fact:
+    cloud_execution:
+      results: >-
+        {{
+          cloud_execution.results + [{
+            'stdout': item | to_json,
+            'rc': 0
+          }]
+        }}
+  loop: "{{ test_case.results | default([]) }}"
+  when: cloud_provider == 'aws'
+
+- name: Ejecutar procesamiento comun real
+  block:
+
+    - name: Procesar resultados y generar evidencia
+      ansible.builtin.include_tasks:
+        file: ../common/process_results.yml
+
+  rescue:
+
+    - name: Registrar fallo del proceso
+      ansible.builtin.set_fact:
+        test_job_failed: true
+
+- name: Verificar resultado integral
+  ansible.builtin.assert:
+    that:
+      - cloud_summary.status == test_case.expected_status
+      - cloud_summary.successful_targets | int == test_case.expected_success
+      - cloud_summary.failed_targets | int == test_case.expected_failure
+      - test_job_failed | bool == test_case.expected_job_failure
+      - cloud_summary.job_id | int == 900001 + test_index
+      - cloud_summary.provider == test_case.provider
+
+- name: Comprobar existencia de evidencia
+  ansible.builtin.stat:
+    path: "{{ cloud_report_file }}"
+  register: test_evidence
+
+- name: Validar archivo generado
+  ansible.builtin.assert:
+    that:
+      - test_evidence.stat.exists
+      - test_evidence.stat.size | int > 0
+
+- name: Leer evidencia generada
+  ansible.builtin.slurp:
+    src: "{{ cloud_report_file }}"
+  register: test_evidence_content
+
+- name: Verificar contenido de evidencia
+  ansible.builtin.assert:
+    that:
+      - >-
+        ('Resultado: ' ~ (test_case.expected_status | upper))
+        in (test_evidence_content.content | b64decode)
+      - >-
+        ('Job AAP: ' ~ (cloud_summary.job_id | string))
+        in (test_evidence_content.content | b64decode)
+
+- name: Verificar evidencia de solicitud Azure
+  ansible.builtin.assert:
+    that:
+      - >-
+        'Estado de solicitud: accepted'
+        in (test_evidence_content.content | b64decode)
+  when: test_case.name == 'Azure encendido parcial'
+
+- name: Confirmar caso satisfactorio
+  ansible.builtin.debug:
+    msg: "TEST {{ test_index + 1 }} - {{ test_case.name }}: OK"

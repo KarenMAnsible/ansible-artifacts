@@ -14,12 +14,20 @@
     - name: Validar modo seguro de Azure
       ansible.builtin.assert:
         that:
-          - cloud_power_policy.production_enabled == false
-          - azure_power_policy.production_enabled == false
+          - cloud_power_policy.production_enabled is boolean
+          - azure_power_policy.production_enabled is boolean
+          - azure_power_policy.require_scheduled_launch == true
+          - azure_power_policy.require_global_production_enabled == true
+          - azure_power_policy.require_authorization == true
+          - azure_power_policy.require_exact_resource_id == true
+          - azure_power_policy.allow_stop == false
+          - azure_power_policy.allow_restart == false
+          - azure_power_policy.allow_delete == false
+          - azure_power_policy.allowed_operations | sort == ['start', 'validate']
           - azure_power_policy.default_action == 'validate'
           - azure_power_policy.max_targets_per_job == 2
           - azure_power_policy.max_parallel_operations == 2
-        fail_msg: "Politica Azure incompatible con modo consulta"
+        fail_msg: "Politica Azure incompatible con controles de seguridad"
 
     - name: Inicializar servidores Azure
       ansible.builtin.set_fact:

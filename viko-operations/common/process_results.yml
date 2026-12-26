@@ -67,6 +67,20 @@
           message: "Error de integridad en la clasificacion Cloud"
           results: "{{ cloud_results }}"
 
+- name: Incorporar error general del coordinador
+  ansible.builtin.set_fact:
+    cloud_classified: >-
+      {{
+        cloud_classified | combine({
+          'status': cloud_batch_failure.status,
+          'message': cloud_batch_failure.message,
+          'batch_failure': cloud_batch_failure
+        })
+      }}
+  when:
+    - cloud_batch_failure is defined
+    - cloud_batch_failure.status | default('') in ['blocked', 'error']
+
 - name: Construir resumen Cloud
   ansible.builtin.set_fact:
     cloud_summary: >-

@@ -3,6 +3,14 @@
   ansible.builtin.set_fact:
     azure_batch_results: []
     azure_batch_valid: false
+    azure_batch_response: {}
+    cloud_action: >-
+      {{
+        'start'
+        if awx_job_launch_type | default('') == 'scheduled'
+        else 'validate'
+      }}
+    cloud_batch_failure: {}
 
 - name: Interpretar respuesta del coordinador
   block:
@@ -17,25 +25,24 @@
         that:
           - azure_batch_response is mapping
           - azure_batch_response.provider == 'azure'
-          - azure_batch_response.results is defined
+          - azure_batch_response.action in ['validate', 'start', 'unknown']
+          - azure_batch_response.status in ['completed', 'blocked', 'error']
           - azure_batch_response.results is sequence
           - azure_batch_response.results is not string
           - azure_batch_response.results is not mapping
-          - azure_batch_response.results | length == cloud_targets | length
           - >-
-            (azure_batch_response.results
-            | map(attribute='target') | list | sort)
-            ==
-            (cloud_targets | map(attribute='name') | list | sort)
+            azure_batch_response.status != 'completed'
+            or azure_batch_response.action == cloud_action
           - >-
-            (azure_batch_raw.rc == 0)
-            ==
-            (azure_batch_response.results
-            | rejectattr('status', 'equalto', 'validated')
-            | list | length == 0)
+            azure_batch_response.status == 'completed'
+            or azure_batch_raw.rc | int != 0
+          - >-
+            azure_batch_response.status != 'completed'
+            or azure_batch_response.action != 'start'
+            or cloud_targets | length > 0
       no_log: true
 
-    - name: Confirmar respuesta valida
+    - name: Confirmar respuesta interpretable
       ansible.builtin.set_fact:
         azure_batch_valid: true
 
@@ -43,7 +50,22 @@
 
     - name: Registrar respuesta invalida
       ansible.builtin.set_fact:
-        azure_batch_valid: false
+        cloud_batch_failure:
+          status: error
+          message: "Respuesta del coordinador invalida"
+
+- name: Registrar bloqueo o error general
+  ansible.builtin.set_fact:
+    cloud_batch_failure:
+      status: "{{ azure_batch_response.status }}"
+      message: >-
+        {{
+          azure_batch_response.message
+          | default('Error general del coordinador Azure')
+        }}
+  when:
+    - azure_batch_valid | bool
+    - azure_batch_response.status in ['blocked', 'error']
 
 - name: Adaptar resultados individuales
   ansible.builtin.set_fact:
@@ -51,40 +73,46 @@
       {{
         azure_batch_results + [{
           'stdout': item | to_json,
-          'rc': 0 if item.status == 'validated' else 1
+          'rc': (
+            0 if (
+              item is mapping
+              and (
+                (
+                  cloud_action == 'validate'
+                  and item.status | default('') == 'validated'
+                )
+                or (
+                  cloud_action == 'start'
+                  and item.status | default('') in [
+                    'successful', 'already_in_state'
+                  ]
+                  and item.final_state | default('') == 'running'
+                )
+              )
+            ) else 1
+          )
         }]
       }}
   loop: "{{ azure_batch_response.results | default([]) }}"
   when: azure_batch_valid | bool
   no_log: true
 
-- name: Registrar errores individuales del lote
+- name: Verificar coherencia del codigo de retorno
   ansible.builtin.set_fact:
-    azure_batch_results: >-
-      {{
-        azure_batch_results + [{
-          'stdout': {
-            'provider': 'azure',
-            'target': item.name,
-            'vm_name': item.vm_name,
-            'status': 'error',
-            'message': 'Respuesta del lote invalida o incompleta',
-            'initial_state': 'unknown',
-            'final_state': 'unknown'
-          } | to_json,
-          'rc': 1
-        }]
-      }}
-  loop: "{{ cloud_targets }}"
-  when: not azure_batch_valid | bool
-  no_log: true
-
-- name: Impedir falso resultado satisfactorio sin objetivos
-  ansible.builtin.assert:
-    that:
-      - azure_batch_valid | bool
-    fail_msg: "El coordinador Azure devolvio una respuesta invalida"
-  when: cloud_targets | length == 0
+    cloud_batch_failure:
+      status: error
+      message: "Codigo de retorno incompatible con resultados Azure"
+  when:
+    - azure_batch_valid | bool
+    - azure_batch_response.status == 'completed'
+    - >-
+      (azure_batch_raw.rc | int == 0)
+      !=
+      (
+        azure_batch_results
+        | rejectattr('rc', 'equalto', 0)
+        | list | length == 0
+      )
 
 - name: Preparar resultados para procesamiento comun
   ansible.builtin.set_fact:

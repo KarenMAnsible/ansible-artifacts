@@ -1,0 +1,164 @@
+---
+- name: Pruebas integrales del adaptador Azure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    test_targets:
+      - name: AGROINDUS-DEV
+        vm_name: devagro
+      - name: AGROINDUS-QAS
+        vm_name: qasagro
+
+    test_results:
+      - target: AGROINDUS-DEV
+        status: successful
+        final_state: running
+        request_status: accepted
+
+      - target: AGROINDUS-QAS
+        status: timeout
+        final_state: unknown
+        request_status: accepted
+
+  tasks:
+
+    - name: Preparar encendido parcial simulado
+      ansible.builtin.set_fact:
+        awx_job_launch_type: scheduled
+        cloud_targets: "{{ test_targets }}"
+        azure_batch_raw:
+          rc: 1
+          stdout: >-
+            {{
+              {
+                'provider': 'azure',
+                'action': 'start',
+                'status': 'completed',
+                'results': test_results
+              } | to_json
+            }}
+
+    - name: Ejecutar adaptador con resultado parcial
+      ansible.builtin.include_tasks:
+        file: ../azure-power/azure_batch_results.yml
+
+    - name: Verificar resultado parcial
+      ansible.builtin.assert:
+        that:
+          - cloud_action == 'start'
+          - azure_batch_valid | bool
+          - cloud_execution.results | length == 2
+          - cloud_execution.results[0].rc == 0
+          - cloud_execution.results[1].rc == 1
+          - cloud_batch_failure | length == 0
+          - >-
+            (cloud_execution.results[1].stdout
+            | from_json).request_status == 'accepted'
+        success_msg: "TEST 1 - Encendido parcial: OK"
+
+    - name: Preparar bloqueo sin servidores
+      ansible.builtin.set_fact:
+        cloud_targets: []
+        azure_batch_raw:
+          rc: 1
+          stdout: >-
+            {{
+              {
+                'provider': 'azure',
+                'action': 'unknown',
+                'status': 'blocked',
+                'message': 'Produccion deshabilitada',
+                'results': []
+              } | to_json
+            }}
+
+    - name: Ejecutar adaptador con bloqueo
+      ansible.builtin.include_tasks:
+        file: ../azure-power/azure_batch_results.yml
+
+    - name: Verificar bloqueo general
+      ansible.builtin.assert:
+        that:
+          - cloud_action == 'start'
+          - cloud_batch_failure.status == 'blocked'
+          - cloud_execution.results | length == 0
+        success_msg: "TEST 2 - Bloqueo sin objetivos: OK"
+
+    - name: Preparar respuesta JSON invalida
+      ansible.builtin.set_fact:
+        azure_batch_raw:
+          rc: 1
+          stdout: "RESPUESTA INVALIDA"
+
+    - name: Ejecutar adaptador con respuesta invalida
+      ansible.builtin.include_tasks:
+        file: ../azure-power/azure_batch_results.yml
+
+    - name: Verificar error general
+      ansible.builtin.assert:
+        that:
+          - not azure_batch_valid | bool
+          - cloud_batch_failure.status == 'error'
+        success_msg: "TEST 3 - Respuesta invalida: OK"
+
+    - name: Preparar consulta manual sin servidores
+      ansible.builtin.set_fact:
+        awx_job_launch_type: manual
+        cloud_targets: []
+        azure_batch_raw:
+          rc: 0
+          stdout: >-
+            {{
+              {
+                'provider': 'azure',
+                'action': 'validate',
+                'status': 'completed',
+                'results': []
+              } | to_json
+            }}
+
+    - name: Ejecutar adaptador en consulta manual
+      ansible.builtin.include_tasks:
+        file: ../azure-power/azure_batch_results.yml
+
+    - name: Verificar consulta manual
+      ansible.builtin.assert:
+        that:
+          - cloud_action == 'validate'
+          - azure_batch_valid | bool
+          - cloud_batch_failure | length == 0
+          - cloud_execution.results | length == 0
+        success_msg: "TEST 4 - Consulta manual: OK"
+
+    - name: Preparar codigo de retorno inconsistente
+      ansible.builtin.set_fact:
+        awx_job_launch_type: scheduled
+        cloud_targets: "{{ test_targets }}"
+        azure_batch_raw:
+          rc: 0
+          stdout: >-
+            {{
+              {
+                'provider': 'azure',
+                'action': 'start',
+                'status': 'completed',
+                'results': test_results
+              } | to_json
+            }}
+
+    - name: Ejecutar adaptador con inconsistencia
+      ansible.builtin.include_tasks:
+        file: ../azure-power/azure_batch_results.yml
+
+    - name: Verificar deteccion de inconsistencia
+      ansible.builtin.assert:
+        that:
+          - cloud_batch_failure.status == 'error'
+          - cloud_execution.results | length == 2
+        success_msg: "TEST 5 - Codigo inconsistente: OK"
+
+    - name: Mostrar resultado final
+      ansible.builtin.debug:
+        msg: "=== 5 PRUEBAS DEL ADAPTADOR SATISFACTORIAS ==="
