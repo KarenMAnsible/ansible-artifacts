@@ -9,6 +9,11 @@
       Operacion: {{ cloud_summary.action }}
       Resultado: {{ cloud_summary.status | upper }}
       Servidores: {{ cloud_summary.targets }}
+      Satisfactorios: {{ cloud_summary.successful_targets | default(0) }}
+      Fallidos: {{ cloud_summary.failed_targets | default(0) }}
+      {% if cloud_summary.message is defined %}
+      Detalle general: {{ cloud_summary.message }}
+      {% endif %}
 
       {% for result in cloud_summary.results %}
       Servidor: {{ result.target | default('No identificado') }}

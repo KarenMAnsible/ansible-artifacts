@@ -26,49 +26,6 @@
     cloud_report_file: >-
       {{ cloud_report_dir }}/JOB_{{ cloud_summary.job_id }}_{{ cloud_report_timestamp }}.txt
 
-- name: Guardar evidencia Cloud
-  ansible.builtin.copy:
-    dest: "{{ cloud_report_file }}"
-    mode: '0640'
-    content: |
-      ==================================================
-      VIKO - CLOUD POWER MANAGEMENT
-      ==================================================
-
-      Proveedor: {{ cloud_summary.provider | upper }}
-      Job AAP: {{ cloud_summary.job_id }}
-      Fecha UTC: {{ cloud_report_timestamp }}
-      Operacion: {{ cloud_summary.action }}
-      Resultado: {{ cloud_summary.status | upper }}
-      Servidores: {{ cloud_summary.targets }}
-      Notificacion Lark: {{ cloud_notification_status | default('pending') }}
-
-      ==================================================
-      RESULTADOS POR SERVIDOR
-      ==================================================
-
-      {% for result in cloud_summary.results %}
-      Servidor: {{ result.target | default('No identificado') }}
-      Estado inicial: {{ result.initial_state | default('N/D') }}
-      Estado final: {{ result.final_state | default('N/D') }}
-      Resultado: {{ result.status }}
-      Cambios: {{ result.changed | default(false) }}
-      Detalle: {{ result.message | default('Sin observaciones') }}
-
-      {% else %}
-      No existen servidores habilitados para esta ejecucion.
-      {% endfor %}
-
-      ==================================================
-      DATOS ESTRUCTURADOS
-      ==================================================
-
-      {{ cloud_summary | to_nice_json }}
-
-      ==================================================
-      FIN DEL REPORTE
-      ==================================================
-
-- name: Mostrar ubicacion de evidencia
-  ansible.builtin.debug:
-    msg: "Evidencia generada: {{ cloud_report_file }}"
+- name: Generar contenido de evidencia
+  ansible.builtin.include_tasks:
+    file: render_evidence.yml

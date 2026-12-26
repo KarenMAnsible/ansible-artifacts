@@ -21,7 +21,12 @@
                 'return_code': execution_item.rc | default(1),
                 'status': (
                   parsed_result.status
-                  if execution_item.rc | default(1) == 0
+                  if (
+                      execution_item.rc | default(1) | int == 0
+                      or parsed_result.status in [
+                        'blocked', 'timeout', 'error'
+                      ]
+                    )
                   else 'error'
                 )
               })

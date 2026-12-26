@@ -12,26 +12,71 @@
     label: "Resultado Cloud"
   no_log: true
 
+- name: Clasificar resultados Cloud
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../common/cloud_results.py"
+    stdin: >-
+      {{
+        {
+          'action': cloud_action | default('validate'),
+          'expected_targets': cloud_targets
+            | map(attribute='name') | list,
+          'results': cloud_results
+        } | to_json
+      }}
+  register: cloud_classification
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Interpretar clasificacion Cloud
+  block:
+
+    - name: Convertir resumen JSON
+      ansible.builtin.set_fact:
+        cloud_classified: "{{ cloud_classification.stdout | from_json }}"
+
+    - name: Validar estructura del resumen
+      ansible.builtin.assert:
+        that:
+          - cloud_classified is mapping
+          - cloud_classified.status is defined
+          - cloud_classified.results is defined
+          - cloud_classified.action == (cloud_action | default('validate'))
+          - cloud_classified.targets | int == cloud_targets | length
+          - >-
+            (cloud_classification.rc | int == 0)
+            ==
+            (cloud_classified.status in [
+              'validated', 'successful',
+              'already_in_state', 'no_targets'
+            ])
+
+  rescue:
+
+    - name: Conservar evidencia ante error de clasificacion
+      ansible.builtin.set_fact:
+        cloud_classified:
+          action: "{{ cloud_action | default('validate') }}"
+          targets: "{{ cloud_targets | length }}"
+          status: error
+          successful_targets: 0
+          failed_targets: "{{ cloud_targets | length }}"
+          message: "Error de integridad en la clasificacion Cloud"
+          results: "{{ cloud_results }}"
+
 - name: Construir resumen Cloud
   ansible.builtin.set_fact:
-    cloud_summary:
-      provider: "{{ cloud_provider }}"
-      job_id: "{{ awx_job_id | default(tower_job_id | default('local')) }}"
-      action: validate
-      targets: "{{ cloud_targets | length }}"
-      status: >-
-        {{
-          'no_targets'
-          if cloud_targets | length == 0
-          else (
-            'error'
-            if cloud_results
-               | rejectattr('status', 'equalto', 'validated')
-               | list | length > 0
-            else 'validated'
-          )
-        }}
-      results: "{{ cloud_results }}"
+    cloud_summary: >-
+      {{
+        cloud_classified | combine({
+          'provider': cloud_provider,
+          'job_id': awx_job_id
+            | default(tower_job_id | default('local'))
+        })
+      }}
 
 - name: Mostrar resumen Cloud
   ansible.builtin.debug:
@@ -57,46 +102,8 @@
   when: cloud_power_policy.notifications.lark_enabled | bool
 
 - name: Actualizar evidencia con resultado Lark
-  ansible.builtin.copy:
-    dest: "{{ cloud_report_file }}"
-    mode: '0640'
-    content: |
-      ==================================================
-      VIKO - CLOUD POWER MANAGEMENT
-      ==================================================
-
-      Proveedor: {{ cloud_summary.provider | upper }}
-      Job AAP: {{ cloud_summary.job_id }}
-      Fecha UTC: {{ cloud_report_timestamp }}
-      Operacion: {{ cloud_summary.action }}
-      Resultado: {{ cloud_summary.status | upper }}
-      Servidores: {{ cloud_summary.targets }}
-      Notificacion Lark: {{ cloud_notification_status }}
-
-      ==================================================
-      RESULTADOS
-      ==================================================
-
-      {% for result in cloud_summary.results %}
-      Servidor: {{ result.target | default('No identificado') }}
-      Estado inicial: {{ result.initial_state | default('N/D') }}
-      Estado final: {{ result.final_state | default('N/D') }}
-      Resultado: {{ result.status }}
-      Detalle: {{ result.message | default('Sin observaciones') }}
-
-      {% else %}
-      No existen servidores habilitados.
-      {% endfor %}
-
-      ==================================================
-      DATOS ESTRUCTURADOS
-      ==================================================
-
-      {{ cloud_summary | to_nice_json }}
-
-      ==================================================
-      FIN DEL REPORTE
-      ==================================================
+  ansible.builtin.include_tasks:
+    file: render_evidence.yml
 
 - name: Registrar evidencia y notificacion en AAP
   ansible.builtin.set_stats:
@@ -108,6 +115,17 @@
 - name: Confirmar resultado de validacion
   ansible.builtin.assert:
     that:
-      - cloud_summary.status in ['validated', 'no_targets']
+      - >-
+        (
+          cloud_summary.action == 'validate'
+          and cloud_summary.status in ['validated', 'no_targets']
+        )
+        or
+        (
+          cloud_summary.action in ['start', 'stop']
+          and cloud_summary.status in [
+            'successful', 'already_in_state'
+          ]
+        )
     fail_msg: "La validacion Cloud presenta errores"
     success_msg: "Proceso Cloud finalizado"
