@@ -7,7 +7,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from azure_engine import execute
+# Resolver dependencias comunes de forma independiente.
+import sys
+from pathlib import Path
+
+COMMON_DIR = Path(__file__).resolve().parents[1] / "common"
+
+if str(COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(COMMON_DIR))
+
 from power_guard import require
+from azure_launch_guard import resolve_action
 
 
 def validate_batch(policy, targets, action):
@@ -127,16 +137,38 @@ def execute_batch(policy, targets, action="validate"):
     return results
 
 
+def execute_from_aap(policy, global_policy, targets, metadata):
+
+    action = resolve_action(
+        policy,
+        global_policy,
+        metadata
+    )
+
+    require(
+        action == "validate",
+        "Encendido pendiente de integracion"
+    )
+
+    return execute_batch(policy, targets, action)
+
+
 if __name__ == "__main__":
 
     try:
 
         data = json.load(sys.stdin)
 
-        results = execute_batch(
+        require(
+            "action" not in data,
+            "Operacion directa no permitida"
+        )
+
+        results = execute_from_aap(
             data["policy"],
+            data["global_policy"],
             data["targets"],
-            data.get("action", "validate")
+            data["launch_metadata"]
         )
 
         print(json.dumps({

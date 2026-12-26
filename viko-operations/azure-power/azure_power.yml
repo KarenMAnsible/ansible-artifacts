@@ -51,8 +51,14 @@
           {{
             {
               'policy': azure_power_policy,
+              'global_policy': cloud_power_policy,
               'targets': cloud_targets,
-              'action': 'validate'
+              'launch_metadata': {
+                'job_id': awx_job_id | default('UNDEFINED'),
+                'job_template_id': awx_job_template_id | default('UNDEFINED'),
+                'launch_type': awx_job_launch_type | default('UNDEFINED'),
+                'schedule_id': awx_schedule_id | default('UNDEFINED')
+              }
             } | to_json
           }}
       register: azure_batch_raw
