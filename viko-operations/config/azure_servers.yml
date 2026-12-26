@@ -21,7 +21,7 @@ azure_power_defaults:
   region: mexicocentral
 
   timezone: America/Mexico_City
-  startup_time: "08:30"
+  startup_time: "08:25"
   schedule_days: [1, 2, 3, 4, 5]
 
   automatic_start: true

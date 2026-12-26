@@ -84,10 +84,12 @@ def validate_operation(
         "Apagado forzado prohibido"
     )
 
-    timezone = target.get(
-        "timezone",
-        policy["timezone"]
+    timezone = (
+        target.get("timezone")
+        or policy.get("timezone")
     )
+
+    require(timezone, "Zona horaria no configurada")
 
     tz = ZoneInfo(timezone)
 
@@ -110,8 +112,48 @@ def validate_operation(
         else "startup_time"
     )
 
-    require(
-        current.strftime("%H:%M") == target.get(time_key),
-        "Fuera del horario autorizado"
-    )
+    if provider == "azure" and action == "start":
+
+        require(
+            timezone == "America/Mexico_City",
+            "Zona horaria Azure no autorizada"
+        )
+
+        require(
+            target.get(time_key) == "08:25",
+            "Horario Azure no autorizado"
+        )
+
+        grace = policy.get("startup_grace_minutes", 1)
+
+        require(
+            type(grace) is int and 1 <= grace <= 5,
+            "Tolerancia de horario invalida"
+        )
+
+        require(
+            current.isoweekday() in (1, 2, 3, 4, 5),
+            "Dia Azure no autorizado"
+        )
+
+        scheduled = current.replace(
+            hour=8,
+            minute=25,
+            second=0,
+            microsecond=0
+        )
+
+        elapsed = (current - scheduled).total_seconds()
+
+        require(
+            0 <= elapsed < grace * 60,
+            "Fuera del horario autorizado"
+        )
+
+    else:
+
+        require(
+            current.strftime("%H:%M") == target.get(time_key),
+            "Fuera del horario autorizado"
+        )
 

@@ -1,6 +1,13 @@
 ---
 azure_power_policy:
-  version: "1.1"
+  version: "1.2"
+
+  timezone: America/Mexico_City
+
+  allowed_job_template_id: 51
+  allowed_schedule_id: null
+
+  require_global_production_enabled: true
 
   production_enabled: false
   default_action: validate

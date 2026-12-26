@@ -19,7 +19,8 @@ class TestAzureGuard(unittest.TestCase):
 
         self.policy = {
             "production_enabled": True,
-            "timezone": "America/Mexico_City"
+            "timezone": "America/Mexico_City",
+            "startup_grace_minutes": 5
         }
 
         self.target = {
@@ -28,12 +29,12 @@ class TestAzureGuard(unittest.TestCase):
             "authorization_ref": "TEST-AZURE-001",
             "automatic_start": True,
             "automatic_stop": False,
-            "startup_time": "08:30",
+            "startup_time": "08:25",
             "schedule_days": [1, 2, 3, 4, 5]
         }
 
         self.now = datetime(
-            2026, 12, 24, 8, 30,
+            2026, 12, 24, 8, 25,
             tzinfo=ZoneInfo("America/Mexico_City")
         )
 
