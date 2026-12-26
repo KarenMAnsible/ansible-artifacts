@@ -1,10 +1,29 @@
 ---
-azure_servers: []
+azure_servers:
+  - name: AGROINDUS-DEV
+    vm_name: devagro
+    enabled: false
+    authorization_ref: ""
+
+  - name: AGROINDUS-QAS
+    vm_name: qasagro
+    enabled: false
+    authorization_ref: ""
 
 azure_power_defaults:
   enabled: false
+  customer: AGROINDUS
+
+  tenant_id: "2de2d856-bea2-49cf-bbe1-822298846c05"
+  subscription_id: "fa277b7f-81bb-47be-b58d-c0150568cca1"
+
+  resource_group: RG-AGRO
+  region: mexicocentral
+
   timezone: America/Mexico_City
   startup_time: "08:30"
+  schedule_days: [1, 2, 3, 4, 5]
+
   automatic_start: true
   automatic_stop: false
-  schedule_days: []
+  force_stop: false

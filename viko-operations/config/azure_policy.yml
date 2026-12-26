@@ -1,0 +1,34 @@
+---
+azure_power_policy:
+  version: "1.1"
+
+  production_enabled: false
+  default_action: validate
+
+  max_targets_per_job: 2
+  max_parallel_operations: 2
+
+  startup_grace_minutes: 5
+  operation_timeout_seconds: 600
+  polling_interval_seconds: 15
+
+  require_scheduled_launch: true
+  require_authorization: true
+  require_exact_resource_id: true
+
+  allowed_subscription_id: "fa277b7f-81bb-47be-b58d-c0150568cca1"
+  allowed_tenant_id: "2de2d856-bea2-49cf-bbe1-822298846c05"
+
+  allowed_resource_group: RG-AGRO
+
+  allowed_virtual_machines:
+    - devagro
+    - qasagro
+
+  allowed_operations:
+    - validate
+    - start
+
+  allow_stop: false
+  allow_restart: false
+  allow_delete: false

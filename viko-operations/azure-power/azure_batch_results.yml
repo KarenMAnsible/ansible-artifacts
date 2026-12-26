@@ -1,0 +1,92 @@
+---
+- name: Inicializar resultados del lote Azure
+  ansible.builtin.set_fact:
+    azure_batch_results: []
+    azure_batch_valid: false
+
+- name: Interpretar respuesta del coordinador
+  block:
+
+    - name: Convertir respuesta JSON
+      ansible.builtin.set_fact:
+        azure_batch_response: "{{ azure_batch_raw.stdout | from_json }}"
+      no_log: true
+
+    - name: Validar estructura del lote
+      ansible.builtin.assert:
+        that:
+          - azure_batch_response is mapping
+          - azure_batch_response.provider == 'azure'
+          - azure_batch_response.results is defined
+          - azure_batch_response.results is sequence
+          - azure_batch_response.results is not string
+          - azure_batch_response.results is not mapping
+          - azure_batch_response.results | length == cloud_targets | length
+          - >-
+            (azure_batch_response.results
+            | map(attribute='target') | list | sort)
+            ==
+            (cloud_targets | map(attribute='name') | list | sort)
+          - >-
+            (azure_batch_raw.rc == 0)
+            ==
+            (azure_batch_response.results
+            | rejectattr('status', 'equalto', 'validated')
+            | list | length == 0)
+      no_log: true
+
+    - name: Confirmar respuesta valida
+      ansible.builtin.set_fact:
+        azure_batch_valid: true
+
+  rescue:
+
+    - name: Registrar respuesta invalida
+      ansible.builtin.set_fact:
+        azure_batch_valid: false
+
+- name: Adaptar resultados individuales
+  ansible.builtin.set_fact:
+    azure_batch_results: >-
+      {{
+        azure_batch_results + [{
+          'stdout': item | to_json,
+          'rc': 0 if item.status == 'validated' else 1
+        }]
+      }}
+  loop: "{{ azure_batch_response.results | default([]) }}"
+  when: azure_batch_valid | bool
+  no_log: true
+
+- name: Registrar errores individuales del lote
+  ansible.builtin.set_fact:
+    azure_batch_results: >-
+      {{
+        azure_batch_results + [{
+          'stdout': {
+            'provider': 'azure',
+            'target': item.name,
+            'vm_name': item.vm_name,
+            'status': 'error',
+            'message': 'Respuesta del lote invalida o incompleta',
+            'initial_state': 'unknown',
+            'final_state': 'unknown'
+          } | to_json,
+          'rc': 1
+        }]
+      }}
+  loop: "{{ cloud_targets }}"
+  when: not azure_batch_valid | bool
+  no_log: true
+
+- name: Impedir falso resultado satisfactorio sin objetivos
+  ansible.builtin.assert:
+    that:
+      - azure_batch_valid | bool
+    fail_msg: "El coordinador Azure devolvio una respuesta invalida"
+  when: cloud_targets | length == 0
+
+- name: Preparar resultados para procesamiento comun
+  ansible.builtin.set_fact:
+    cloud_execution:
+      results: "{{ azure_batch_results }}"

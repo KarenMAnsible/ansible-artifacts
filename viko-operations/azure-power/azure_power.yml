@@ -7,46 +7,64 @@
   vars_files:
     - ../config/power_policy.yml
     - ../config/azure_servers.yml
+    - ../config/azure_policy.yml
 
   tasks:
 
-    - name: Identificar servidores Azure configurados
+    - name: Validar modo seguro de Azure
+      ansible.builtin.assert:
+        that:
+          - cloud_power_policy.production_enabled == false
+          - azure_power_policy.production_enabled == false
+          - azure_power_policy.default_action == 'validate'
+          - azure_power_policy.max_targets_per_job == 2
+          - azure_power_policy.max_parallel_operations == 2
+        fail_msg: "Politica Azure incompatible con modo consulta"
+
+    - name: Inicializar servidores Azure
+      ansible.builtin.set_fact:
+        cloud_targets: []
+
+    - name: Preparar servidores habilitados
       ansible.builtin.set_fact:
         cloud_targets: >-
           {{
-            azure_servers
-            | selectattr('enabled', 'equalto', true)
-            | list
+            cloud_targets + [
+              azure_power_defaults | combine(item)
+            ]
           }}
+      loop: "{{ azure_servers }}"
+      when: item.enabled | default(false) == true
 
-    - name: Validar limite de servidores
+    - name: Validar limite de servidores Azure
       ansible.builtin.assert:
         that:
-          - cloud_targets | length <= cloud_power_policy.max_targets_per_job
-        fail_msg: "Limite de servidores excedido"
+          - cloud_targets | length <= azure_power_policy.max_targets_per_job
+        fail_msg: "Limite de servidores Azure excedido"
 
-    - name: Consultar servidor Azure
+    - name: Ejecutar coordinador concurrente Azure
       ansible.builtin.command:
         argv:
           - "{{ ansible_playbook_python }}"
-          - "{{ playbook_dir }}/azure_engine.py"
+          - "{{ playbook_dir }}/azure_batch.py"
         stdin: >-
           {{
             {
-              'policy': cloud_power_policy,
-              'target': azure_power_defaults | combine(item),
+              'policy': azure_power_policy,
+              'targets': cloud_targets,
               'action': 'validate'
             } | to_json
           }}
-      loop: "{{ cloud_targets }}"
-      loop_control:
-        label: "{{ item.name }}"
-      register: cloud_execution
+      register: azure_batch_raw
       changed_when: false
       failed_when: false
       no_log: true
 
-    - name: Procesar resultados
+    - name: Procesar respuesta del coordinador
+      ansible.builtin.include_tasks:
+        file: azure_batch_results.yml
+
+    - name: Consolidar evidencias y notificaciones
       ansible.builtin.include_tasks:
         file: ../common/process_results.yml
       vars:
