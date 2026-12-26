@@ -131,6 +131,7 @@ def execute(policy, target, action="validate"):
         "initial_state": initial,
         "final_state": initial,
         "changed": False,
+        "request_status": "not_sent",
         "timestamp": datetime.now(
             timezone.utc
         ).isoformat()
@@ -164,49 +165,112 @@ def execute(policy, target, action="validate"):
             subscription
         )
 
-        poller = client.virtual_machines.begin_start(
-            resource_group,
-            vm_name
-        )
+        result["request_status"] = "attempted"
+        result["changed"] = None
+        result["final_state"] = "unknown"
 
-        result["changed"] = True
+        try:
+
+            poller = client.virtual_machines.begin_start(
+                resource_group,
+                vm_name,
+                retry_total=0
+            )
+
+            result["request_status"] = "accepted"
+
+            remaining = max(
+                0, deadline - time.monotonic()
+            )
+
+            poller.wait(timeout=remaining)
+
+            if not poller.done():
+
+                result["status"] = "timeout"
+                result["message"] = (
+                    "Solicitud aceptada; "
+                    "estado final no confirmado"
+                )
+
+                return result
+
+            poller.result()
+
+        except Exception as exc:
+
+            result["status"] = "error"
+            result["error_type"] = type(exc).__name__
+            result["message"] = (
+                "No se pudo confirmar la operacion; "
+                "no reenviar automaticamente"
+            )
+
+            return result
+
+    while time.monotonic() < deadline:
+
+        try:
+
+            state = vm_state(
+                client,
+                resource_group,
+                vm_name
+            )
+
+        except Exception as exc:
+
+            result["last_known_state"] = result["final_state"]
+            result["final_state"] = "unknown"
+            result["status"] = "error"
+            result["error_type"] = type(exc).__name__
+            result["message"] = (
+                "Fallo durante la verificacion posterior; "
+                "estado final no confirmado"
+            )
+
+            return result
+
+        result["final_state"] = state
+
+        if state == "running":
+
+            result["status"] = "successful"
+
+            result["changed"] = (
+                True
+                if result["request_status"] == "accepted"
+                else False
+            )
+
+            return result
+
+        if state not in ("starting", "stopped", "deallocated"):
+
+            result["status"] = "error"
+            result["message"] = (
+                "Estado inesperado durante la verificacion"
+            )
+
+            return result
 
         remaining = max(
             0, deadline - time.monotonic()
         )
 
-        poller.wait(timeout=remaining)
-
-        if not poller.done():
-            result["status"] = "timeout"
-            return result
-
-        poller.result()
-
-    while time.monotonic() < deadline:
-
-        state = vm_state(
-            client,
-            resource_group,
-            vm_name
-        )
-
-        result["final_state"] = state
-
-        if state == "running":
-            result["status"] = "successful"
-            return result
-
-        require(
-            state in ("starting", "stopped", "deallocated"),
-            f"Estado inesperado: {state}"
-        )
-
         time.sleep(
-            policy["polling_interval_seconds"]
+            min(
+                policy["polling_interval_seconds"],
+                remaining
+            )
         )
 
     result["status"] = "timeout"
+    result["message"] = (
+        "Tiempo de verificacion agotado; "
+        "estado final no confirmado"
+    )
+
     return result
 
 

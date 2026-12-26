@@ -298,7 +298,7 @@ class TestAzure(unittest.TestCase):
         self.assertTrue(result["changed"])
 
         self.vms.begin_start.assert_called_once_with(
-            "rg-test", "vm-test"
+            "rg-test", "vm-test", retry_total=0
         )
 
     def test_wrong_tenant(self):
@@ -340,6 +340,179 @@ class TestAzure(unittest.TestCase):
             azure.execute(
                 self.policy, self.target, "stop"
             )
+
+        self.vms.begin_start.assert_not_called()
+
+
+    def test_start_request_exception(self):
+
+        self.vms.instance_view.return_value = (
+            self.response("deallocated")
+        )
+
+        self.vms.begin_start.side_effect = (
+            RuntimeError("Simulated connection failure")
+        )
+
+        with patch.object(azure, "validate_operation"):
+            result = azure.execute(
+                self.policy, self.target, "start"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "attempted")
+        self.assertEqual(result["initial_state"], "deallocated")
+        self.assertEqual(result["final_state"], "unknown")
+        self.assertIsNone(result["changed"])
+        self.assertEqual(self.vms.begin_start.call_count, 1)
+
+    def test_start_poller_timeout(self):
+
+        self.vms.instance_view.return_value = (
+            self.response("deallocated")
+        )
+
+        poller = self.vms.begin_start.return_value
+        poller.done.return_value = False
+
+        with patch.object(azure, "validate_operation"):
+            result = azure.execute(
+                self.policy, self.target, "start"
+            )
+
+        self.assertEqual(result["status"], "timeout")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(result["final_state"], "unknown")
+        self.assertIsNone(result["changed"])
+        self.assertEqual(self.vms.begin_start.call_count, 1)
+
+        poller.result.assert_not_called()
+
+    def test_start_poller_result_failure(self):
+
+        self.vms.instance_view.return_value = (
+            self.response("deallocated")
+        )
+
+        poller = self.vms.begin_start.return_value
+        poller.done.return_value = True
+
+        poller.result.side_effect = (
+            RuntimeError("Simulated operation failure")
+        )
+
+        with patch.object(azure, "validate_operation"):
+            result = azure.execute(
+                self.policy, self.target, "start"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(result["initial_state"], "deallocated")
+        self.assertEqual(result["final_state"], "unknown")
+        self.assertIsNone(result["changed"])
+        self.assertEqual(self.vms.begin_start.call_count, 1)
+
+    def test_post_start_query_failure(self):
+
+        self.vms.instance_view.side_effect = [
+            self.response("deallocated"),
+            RuntimeError("Simulated query failure")
+        ]
+
+        self.vms.begin_start.return_value.done.return_value = True
+
+        with patch.object(azure, "validate_operation"):
+            result = azure.execute(
+                self.policy, self.target, "start"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(result["initial_state"], "deallocated")
+        self.assertEqual(result["final_state"], "unknown")
+        self.assertIsNone(result["changed"])
+        self.assertEqual(self.vms.begin_start.call_count, 1)
+
+    def test_unexpected_post_start_state(self):
+
+        self.vms.instance_view.side_effect = [
+            self.response("deallocated"),
+            self.response("stopping")
+        ]
+
+        self.vms.begin_start.return_value.done.return_value = True
+
+        with patch.object(azure, "validate_operation"):
+            result = azure.execute(
+                self.policy, self.target, "start"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(result["final_state"], "stopping")
+        self.assertEqual(self.vms.begin_start.call_count, 1)
+
+    def test_already_starting_no_duplicate_request(self):
+
+        self.vms.instance_view.side_effect = [
+            self.response("starting"),
+            self.response("running")
+        ]
+
+        with patch.object(azure, "validate_operation"):
+            result = azure.execute(
+                self.policy, self.target, "start"
+            )
+
+        self.assertEqual(result["status"], "successful")
+        self.assertEqual(result["request_status"], "not_sent")
+        self.assertEqual(result["final_state"], "running")
+        self.assertFalse(result["changed"])
+
+        self.vms.begin_start.assert_not_called()
+
+    def test_verification_deadline(self):
+
+        self.vms.instance_view.return_value = (
+            self.response("deallocated")
+        )
+
+        self.vms.begin_start.return_value.done.return_value = True
+
+        with patch.object(azure, "validate_operation"):
+            with patch.object(
+                azure.time,
+                "monotonic",
+                side_effect=[0, 0, 11]
+            ):
+                result = azure.execute(
+                    self.policy, self.target, "start"
+                )
+
+        self.assertEqual(result["status"], "timeout")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertIsNone(result["changed"])
+        self.assertEqual(self.vms.begin_start.call_count, 1)
+
+    def test_guard_rechecked_before_start(self):
+
+        self.vms.instance_view.return_value = (
+            self.response("deallocated")
+        )
+
+        with patch.object(
+            azure,
+            "validate_operation",
+            side_effect=[
+                None,
+                PowerBlocked("Ventana de encendido cerrada")
+            ]
+        ):
+            with self.assertRaises(PowerBlocked):
+                azure.execute(
+                    self.policy, self.target, "start"
+                )
 
         self.vms.begin_start.assert_not_called()
 
