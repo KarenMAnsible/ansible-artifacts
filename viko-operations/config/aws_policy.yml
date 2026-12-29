@@ -1,0 +1,39 @@
+---
+aws_power_policy:
+  version: "1.0"
+
+  timezone: America/Mexico_City
+
+  allowed_job_template_id: 50
+  allowed_schedule_id: null
+
+  require_global_production_enabled: true
+
+  production_enabled: false
+  default_action: validate
+
+  max_targets_per_job: 1
+
+  shutdown_time: "23:00"
+  shutdown_grace_minutes: 5
+  operation_timeout_seconds: 600
+  polling_interval_seconds: 15
+
+  require_scheduled_launch: true
+  require_authorization: true
+  require_exact_resource_id: true
+
+  allowed_account_id: "163487962572"
+  allowed_region: us-east-1
+
+  allowed_instances:
+    - i-068ddc7e4e4e91ccd
+
+  allowed_operations:
+    - validate
+    - stop
+
+  allow_start: false
+  allow_restart: false
+  allow_delete: false
+  allow_force_stop: false

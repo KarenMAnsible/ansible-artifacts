@@ -7,35 +7,63 @@
   vars_files:
     - ../config/power_policy.yml
     - ../config/aws_servers.yml
+    - ../config/aws_policy.yml
 
   tasks:
 
-    - name: Identificar servidores AWS configurados
+    - name: Validar politica AWS
+      ansible.builtin.assert:
+        that:
+          - aws_power_policy.production_enabled == false
+          - aws_power_policy.default_action == 'validate'
+          - aws_power_policy.require_scheduled_launch == true
+          - aws_power_policy.require_authorization == true
+          - aws_power_policy.require_exact_resource_id == true
+          - aws_power_policy.allow_start == false
+          - aws_power_policy.allow_restart == false
+          - aws_power_policy.allow_delete == false
+          - aws_power_policy.allow_force_stop == false
+          - aws_power_policy.max_targets_per_job == 1
+        fail_msg: "Politica AWS incompatible"
+
+    - name: Identificar instancia AWS autorizada
       ansible.builtin.set_fact:
         cloud_targets: >-
           {{
             aws_servers
-            | selectattr('enabled', 'equalto', true)
+            | selectattr(
+                'instance_id',
+                'in',
+                aws_power_policy.allowed_instances
+              )
             | list
           }}
 
-    - name: Validar limite de servidores
+    - name: Validar alcance AWS
       ansible.builtin.assert:
         that:
-          - cloud_targets | length <= cloud_power_policy.max_targets_per_job
-        fail_msg: "Limite de servidores excedido"
+          - cloud_targets | length == 1
+          - cloud_targets | length <= aws_power_policy.max_targets_per_job
+          - cloud_targets[0].enabled == false
+        fail_msg: "Alcance AWS incorrecto"
 
-    - name: Consultar servidor AWS
+    - name: Validar instancia AWS
       ansible.builtin.command:
         argv:
           - "{{ ansible_playbook_python }}"
-          - "{{ playbook_dir }}/aws_engine.py"
+          - "{{ playbook_dir }}/aws_dispatch.py"
         stdin: >-
           {{
             {
-              'policy': cloud_power_policy,
+              'policy': aws_power_policy,
+              'global_policy': cloud_power_policy,
               'target': item,
-              'action': 'validate'
+              'launch_metadata': {
+                'job_id': awx_job_id | default('UNDEFINED'),
+                'job_template_id': awx_job_template_id | default('UNDEFINED'),
+                'launch_type': awx_job_launch_type | default('UNDEFINED'),
+                'schedule_id': awx_schedule_id | default('UNDEFINED')
+              }
             } | to_json
           }}
       loop: "{{ cloud_targets }}"
