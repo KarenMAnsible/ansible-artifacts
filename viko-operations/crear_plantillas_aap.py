@@ -20,6 +20,7 @@ ORGANIZATION = 2
 LARK_AWS = 30
 AZURE_AGROINDUS = 31
 LARK_AZURE = 32
+AWS_DOMINION = 33
 
 credential_definitions = {
     LARK_AWS: (
@@ -30,6 +31,9 @@ credential_definitions = {
     ),
     LARK_AZURE: (
         "Lark - Azure Power Management", 33
+    ),
+    AWS_DOMINION: (
+        "AWS - Cloud Power Dominion", 5
     )
 }
 
@@ -42,7 +46,7 @@ templates = [
         ),
         "playbook": "viko-operations/aws-power/aws_power.yml",
         "timeout": 900,
-        "credential_ids": {LARK_AWS}
+        "credential_ids": {LARK_AWS, AWS_DOMINION}
     },
     {
         "name": "VIKO - Azure Power Management",
@@ -56,17 +60,6 @@ templates = [
             AZURE_AGROINDUS,
             LARK_AZURE
         }
-    },
-    {
-        "name": "VIKO - Azure Auth Preflight",
-        "description": (
-            "Validacion segura de autenticacion Azure AGROINDUS"
-        ),
-        "playbook": (
-            "viko-operations/azure-power/azure_auth_preflight.yml"
-        ),
-        "timeout": 300,
-        "credential_ids": {AZURE_AGROINDUS}
     }
 ]
 
@@ -254,7 +247,7 @@ for definition in templates:
     for c in credentials:
         print("Credencial:", c["id"], c["name"])
 
-    print("Modo configurado: consulta o diagnostico")
+    print("Operacion controlada por politicas y programaciones")
     print("-----------------------------------")
 
 print("APROVISIONAMIENTO COMPLETADO")

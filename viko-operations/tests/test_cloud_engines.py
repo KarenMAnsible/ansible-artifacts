@@ -186,6 +186,154 @@ class TestAWS(unittest.TestCase):
         self.ec2.stop_instances.assert_not_called()
 
 
+    def test_stop_request_exception(self):
+
+        self.ec2.describe_instances.side_effect = [
+            self.response("running"),
+            self.response("running")
+        ]
+
+        self.ec2.stop_instances.side_effect = (
+            RuntimeError("Simulated connection failure")
+        )
+
+        with patch.object(aws, "validate_operation"):
+            result = aws.execute(
+                self.policy, self.target, "stop"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "attempted")
+        self.assertIsNone(result["changed"])
+        self.assertEqual(self.ec2.stop_instances.call_count, 1)
+
+
+    def test_post_stop_query_failure(self):
+
+        self.ec2.describe_instances.side_effect = [
+            self.response("running"),
+            RuntimeError("Simulated query failure")
+        ]
+
+        with patch.object(aws, "validate_operation"):
+            result = aws.execute(
+                self.policy, self.target, "stop"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(result["final_state"], "unknown")
+        self.assertEqual(result["last_known_state"], "running")
+        self.assertEqual(self.ec2.stop_instances.call_count, 1)
+
+
+    def test_already_stopping_no_duplicate_request(self):
+
+        self.ec2.describe_instances.side_effect = [
+            self.response("stopping"),
+            self.response("stopped")
+        ]
+
+        with patch.object(aws, "validate_operation"):
+            result = aws.execute(
+                self.policy, self.target, "stop"
+            )
+
+        self.assertEqual(result["status"], "successful")
+        self.assertEqual(result["request_status"], "not_sent")
+        self.assertEqual(result["final_state"], "stopped")
+        self.assertFalse(result["changed"])
+        self.ec2.stop_instances.assert_not_called()
+
+
+    def test_stop_verification_timeout(self):
+
+        self.ec2.describe_instances.return_value = (
+            self.response("running")
+        )
+
+        with patch.object(aws, "validate_operation"):
+            with patch.object(
+                aws.time, "monotonic",
+                side_effect=[0, 11]
+            ):
+                result = aws.execute(
+                    self.policy, self.target, "stop"
+                )
+
+        self.assertEqual(result["status"], "timeout")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(self.ec2.stop_instances.call_count, 1)
+
+
+    def test_unexpected_post_stop_state(self):
+
+        self.ec2.describe_instances.side_effect = [
+            self.response("running"),
+            self.response("terminated")
+        ]
+
+        with patch.object(aws, "validate_operation"):
+            result = aws.execute(
+                self.policy, self.target, "stop"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["request_status"], "accepted")
+        self.assertEqual(result["final_state"], "terminated")
+        self.assertEqual(self.ec2.stop_instances.call_count, 1)
+
+
+    def test_stop_guard_rechecked(self):
+
+        self.ec2.describe_instances.return_value = (
+            self.response("running")
+        )
+
+        with patch.object(
+            aws, "validate_operation",
+            side_effect=[
+                None,
+                None,
+                aws.require.__globals__["PowerBlocked"](
+                    "Horario cerrado"
+                )
+            ]
+        ):
+            with self.assertRaises(
+                aws.require.__globals__["PowerBlocked"]
+            ):
+                aws.execute(
+                    self.policy, self.target, "stop"
+                )
+
+        self.ec2.stop_instances.assert_not_called()
+
+
+    def test_stop_mutation_no_retries(self):
+
+        self.ec2.describe_instances.side_effect = [
+            self.response("running"),
+            self.response("stopped")
+        ]
+
+        with patch.object(aws, "validate_operation"):
+            with patch.object(aws, "Config") as config:
+                result = aws.execute(
+                    self.policy, self.target, "stop"
+                )
+
+        self.assertEqual(result["status"], "successful")
+
+        self.assertEqual(
+            config.call_args.kwargs["retries"],
+            {"total_max_attempts": 1}
+        )
+
+        self.ec2.stop_instances.assert_called_once()
+
+
+
 class TestAzure(unittest.TestCase):
 
     def setUp(self):

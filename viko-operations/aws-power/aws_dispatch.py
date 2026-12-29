@@ -60,12 +60,27 @@ def dispatch(data):
         "Apagado forzado prohibido"
     )
 
-    # Bloqueo temporal hasta completar las pruebas
-    # y recibir la autorizacion de apagado.
-    require(
-        action == "validate",
-        "Apagado AWS pendiente de habilitacion"
-    )
+    if action == "stop":
+        require(
+            target.get("enabled") is True,
+            "Instancia AWS deshabilitada"
+        )
+        require(
+            target.get("automatic_stop") is True,
+            "Apagado automatico no autorizado"
+        )
+        require(
+            bool(str(target.get("authorization_ref") or "").strip()),
+            "Autorizacion AWS no registrada"
+        )
+        require(
+            target.get("schedule_days") == [1, 2, 3, 4, 5, 6, 7],
+            "Calendario AWS incorrecto"
+        )
+        require(
+            policy.get("shutdown_grace_minutes") == 1,
+            "Ventana AWS incorrecta"
+        )
 
     result = execute(
         global_policy,
@@ -73,7 +88,7 @@ def dispatch(data):
         action
     )
 
-    result["request_status"] = "not_sent"
+    result.setdefault("request_status", "not_sent")
 
     return result
 
@@ -82,7 +97,10 @@ if __name__ == "__main__":
     try:
         result = dispatch(json.load(sys.stdin))
         print(json.dumps(result))
-        sys.exit(0)
+        sys.exit(
+            1 if result["status"] in ("error", "timeout", "blocked")
+            else 0
+        )
 
     except Exception as exc:
 

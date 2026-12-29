@@ -8,5 +8,15 @@ aws_servers:
   shutdown_time: '23:00'
   automatic_start: false
   automatic_stop: true
-  schedule_days: []
+  schedule_days:
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
   force_stop: false
+  authorization_ref: 'Solicitud operativa Dominion: apagado diario a las 23:00 hora
+    CDMX, incluyendo fines de semana y festivos. Autorizacion confirmada el 29 de
+    diciembre de 2026.'

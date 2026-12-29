@@ -14,7 +14,7 @@
     - name: Validar politica AWS
       ansible.builtin.assert:
         that:
-          - aws_power_policy.production_enabled == false
+          - aws_power_policy.production_enabled is boolean
           - aws_power_policy.default_action == 'validate'
           - aws_power_policy.require_scheduled_launch == true
           - aws_power_policy.require_authorization == true
@@ -44,7 +44,7 @@
         that:
           - cloud_targets | length == 1
           - cloud_targets | length <= aws_power_policy.max_targets_per_job
-          - cloud_targets[0].enabled == false
+          - cloud_targets[0].enabled == aws_power_policy.production_enabled
         fail_msg: "Alcance AWS incorrecto"
 
     - name: Validar instancia AWS

@@ -90,6 +90,7 @@ def execute(policy, target, action="validate"):
         "initial_state": initial,
         "final_state": initial,
         "changed": False,
+        "request_status": "not_sent",
         "timestamp": datetime.now(
             timezone.utc
         ).isoformat()
@@ -118,12 +119,43 @@ def execute(policy, target, action="validate"):
             account
         )
 
-        ec2.stop_instances(
-            InstanceIds=[instance_id],
-            Force=False,
-            Hibernate=False
+        mutation_client = session.client(
+            "ec2",
+            config=Config(
+                connect_timeout=10,
+                read_timeout=20,
+                retries={"total_max_attempts": 1}
+            )
         )
 
+        validate_operation(
+            policy, target, "aws", action, account
+        )
+
+        result["request_status"] = "attempted"
+        result["changed"] = None
+
+        try:
+            mutation_client.stop_instances(
+                InstanceIds=[instance_id],
+                Force=False,
+                Hibernate=False
+            )
+        except Exception as exc:
+            result["status"] = "error"
+            result["error_type"] = type(exc).__name__
+            result["message"] = (
+                "No se pudo confirmar la solicitud de apagado"
+            )
+            try:
+                result["final_state"] = instance_state(
+                    ec2, instance_id
+                )
+            except Exception:
+                result["final_state"] = "unknown"
+            return result
+
+        result["request_status"] = "accepted"
         result["changed"] = True
 
     deadline = (
@@ -133,7 +165,17 @@ def execute(policy, target, action="validate"):
 
     while time.monotonic() < deadline:
 
-        state = instance_state(ec2, instance_id)
+        try:
+            state = instance_state(ec2, instance_id)
+        except Exception as exc:
+            result["last_known_state"] = result["final_state"]
+            result["final_state"] = "unknown"
+            result["status"] = "error"
+            result["error_type"] = type(exc).__name__
+            result["message"] = (
+                "No se pudo verificar el estado final EC2"
+            )
+            return result
 
         result["final_state"] = state
 
@@ -141,10 +183,10 @@ def execute(policy, target, action="validate"):
             result["status"] = "successful"
             return result
 
-        require(
-            state in ("running", "stopping"),
-            f"Estado inesperado: {state}"
-        )
+        if state not in ("running", "stopping"):
+            result["status"] = "error"
+            result["message"] = f"Estado inesperado: {state}"
+            return result
 
         time.sleep(
             policy["polling_interval_seconds"]

@@ -5,7 +5,7 @@ aws_power_policy:
   timezone: America/Mexico_City
 
   allowed_job_template_id: 50
-  allowed_schedule_id: null
+  allowed_schedule_id: 13
 
   require_global_production_enabled: true
 
@@ -15,7 +15,7 @@ aws_power_policy:
   max_targets_per_job: 1
 
   shutdown_time: "23:00"
-  shutdown_grace_minutes: 5
+  shutdown_grace_minutes: 1
   operation_timeout_seconds: 600
   polling_interval_seconds: 15
 

@@ -124,26 +124,119 @@ class TestAWSDispatch(unittest.TestCase):
 
         engine.assert_not_called()
 
-    @patch.object(aws_dispatch, "execute")
-    def test_stop_blocked_even_if_enabled(self, engine):
+    def authorized_data(self):
 
         data = deepcopy(self.data)
 
         data["policy"]["production_enabled"] = True
-        data["policy"]["allowed_schedule_id"] = 999
+        data["policy"]["allowed_schedule_id"] = 13
         data["global_policy"]["production_enabled"] = True
         data["target"]["enabled"] = True
 
         data["launch_metadata"].update({
             "launch_type": "scheduled",
-            "schedule_id": 999
+            "schedule_id": 13
         })
 
-        with self.assertRaisesRegex(
-            PowerBlocked,
-            "Apagado AWS pendiente"
-        ):
+        return data
+
+    @patch.object(aws_dispatch, "execute")
+    def test_authorized_scheduled_stop(self, engine):
+
+        data = self.authorized_data()
+
+        engine.return_value = {
+            "status": "successful",
+            "action": "stop",
+            "request_status": "accepted",
+            "final_state": "stopped"
+        }
+
+        result = dispatch(data)
+
+        self.assertEqual(
+            result["request_status"], "accepted"
+        )
+
+        engine.assert_called_once_with(
+            data["global_policy"],
+            data["target"],
+            "stop"
+        )
+
+    @patch.object(aws_dispatch, "execute")
+    def test_manual_even_in_production(self, engine):
+
+        data = self.authorized_data()
+
+        data["launch_metadata"].update({
+            "launch_type": "manual",
+            "schedule_id": None
+        })
+
+        engine.return_value = {
+            "status": "validated",
+            "request_status": "not_sent"
+        }
+
+        dispatch(data)
+
+        engine.assert_called_once_with(
+            data["global_policy"],
+            data["target"],
+            "validate"
+        )
+
+    @patch.object(aws_dispatch, "execute")
+    def test_wrong_schedule_in_production(self, engine):
+
+        data = self.authorized_data()
+        data["launch_metadata"]["schedule_id"] = 999
+
+        with self.assertRaises(PowerBlocked):
             dispatch(data)
+
+        engine.assert_not_called()
+
+    @patch.object(aws_dispatch, "execute")
+    def test_disabled_production_controls(self, engine):
+
+        for section in ("policy", "global_policy", "target"):
+
+            with self.subTest(section=section):
+
+                data = self.authorized_data()
+
+                key = (
+                    "enabled" if section == "target"
+                    else "production_enabled"
+                )
+
+                data[section][key] = False
+
+                with self.assertRaises(PowerBlocked):
+                    dispatch(data)
+
+        engine.assert_not_called()
+
+    @patch.object(aws_dispatch, "execute")
+    def test_missing_stop_authorization(self, engine):
+
+        cases = {
+            "authorization_ref": "",
+            "automatic_stop": False,
+            "schedule_days": [1, 2, 3, 4, 5]
+        }
+
+        for key, value in cases.items():
+
+            with self.subTest(field=key):
+
+                data = self.authorized_data()
+                data["target"][key] = value
+
+                with self.assertRaises(PowerBlocked):
+                    dispatch(data)
 
         engine.assert_not_called()
 
