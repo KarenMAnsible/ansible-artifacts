@@ -5,7 +5,7 @@ azure_power_policy:
   timezone: America/Mexico_City
 
   allowed_job_template_id: 51
-  allowed_schedule_id: null
+  allowed_schedule_id: 12
 
   require_global_production_enabled: true
 
