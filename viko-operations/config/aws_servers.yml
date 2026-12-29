@@ -1,6 +1,6 @@
 aws_servers:
 - name: Viko Prod_1
-  enabled: false
+  enabled: true
   account_id: '163487962572'
   region: us-east-1
   instance_id: i-068ddc7e4e4e91ccd
