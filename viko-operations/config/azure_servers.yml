@@ -3,12 +3,12 @@ azure_servers:
   - name: AGROINDUS-DEV
     vm_name: devagro
     enabled: true
-    authorization_ref: ""
+    authorization_ref: "Solicitud operativa AGROINDUS: encendido diario DEV y QAS a las 08:30; automatizacion AAP con inicio previsto a las 08:25"
 
   - name: AGROINDUS-QAS
     vm_name: qasagro
     enabled: true
-    authorization_ref: ""
+    authorization_ref: "Solicitud operativa AGROINDUS: encendido diario DEV y QAS a las 08:30; automatizacion AAP con inicio previsto a las 08:25"
 
 azure_power_defaults:
   enabled: false
