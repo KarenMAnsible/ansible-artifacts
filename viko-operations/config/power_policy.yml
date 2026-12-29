@@ -4,7 +4,7 @@ cloud_power_policy:
   timezone: America/Mexico_City
 
   default_action: validate
-  production_enabled: false
+  production_enabled: true
 
   require_explicit_target: true
   require_account_validation: true

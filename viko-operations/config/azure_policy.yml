@@ -9,7 +9,7 @@ azure_power_policy:
 
   require_global_production_enabled: true
 
-  production_enabled: false
+  production_enabled: true
   default_action: validate
 
   max_targets_per_job: 2
