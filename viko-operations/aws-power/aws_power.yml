@@ -74,6 +74,10 @@
       failed_when: false
       no_log: true
 
+    - name: Adaptar operacion y resultados AWS
+      ansible.builtin.include_tasks:
+        file: aws_action_results.yml
+
     - name: Procesar resultados
       ansible.builtin.include_tasks:
         file: ../common/process_results.yml

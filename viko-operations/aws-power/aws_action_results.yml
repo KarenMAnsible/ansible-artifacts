@@ -1,0 +1,54 @@
+---
+- name: Determinar operacion esperada AWS
+  ansible.builtin.set_fact:
+    cloud_action: >-
+      {{
+        'stop'
+        if awx_job_launch_type | default('') == 'scheduled'
+        else 'validate'
+      }}
+    cloud_batch_failure: {}
+
+- name: Verificar coherencia de respuesta AWS
+  block:
+
+    - name: Validar cantidad de respuestas AWS
+      ansible.builtin.assert:
+        that:
+          - cloud_execution.results is defined
+          - cloud_execution.results | length == 1
+          - cloud_targets | length == 1
+
+    - name: Interpretar respuesta AWS
+      ansible.builtin.set_fact:
+        aws_result_response: >-
+          {{
+            cloud_execution.results[0].stdout | from_json
+          }}
+      no_log: true
+
+    - name: Validar operacion y resultado AWS
+      ansible.builtin.assert:
+        that:
+          - aws_result_response is mapping
+          - aws_result_response.provider == 'aws'
+          - aws_result_response.status is defined
+          - >-
+            aws_result_response.status in ['error', 'blocked', 'timeout']
+            or aws_result_response.action | default('') == cloud_action
+          - >-
+            aws_result_response.status in ['error', 'blocked', 'timeout']
+            or aws_result_response.target | default('') == cloud_targets[0].name
+          - >-
+            (cloud_execution.results[0].rc | int == 0)
+            ==
+            (aws_result_response.status not in ['error', 'blocked', 'timeout'])
+      no_log: true
+
+  rescue:
+
+    - name: Registrar inconsistencia AWS
+      ansible.builtin.set_fact:
+        cloud_batch_failure:
+          status: error
+          message: "Respuesta AWS incompatible con la operacion esperada"

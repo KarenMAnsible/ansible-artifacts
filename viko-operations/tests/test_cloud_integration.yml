@@ -1,152 +1,303 @@
----
 - name: Pruebas integrales Cloud Power
   hosts: localhost
   connection: local
   gather_facts: false
-
   vars:
     cloud_power_policy:
       notifications:
         lark_enabled: false
-
     test_cases:
-
-      - name: Azure encendido parcial
+    - name: Azure encendido parcial
+      provider: azure
+      action: start
+      launch_type: scheduled
+      expected_status: partial
+      expected_success: 1
+      expected_failure: 1
+      expected_job_failure: true
+      targets:
+      - name: AGROINDUS-DEV
+      - name: AGROINDUS-QAS
+      response:
         provider: azure
         action: start
-        launch_type: scheduled
-        expected_status: partial
-        expected_success: 1
-        expected_failure: 1
-        expected_job_failure: true
-        targets:
-          - name: AGROINDUS-DEV
-          - name: AGROINDUS-QAS
-        response:
-          provider: azure
-          action: start
-          status: completed
-          results:
-            - target: AGROINDUS-DEV
-              status: successful
-              initial_state: deallocated
-              final_state: running
-              request_status: accepted
-              changed: true
-            - target: AGROINDUS-QAS
-              status: timeout
-              initial_state: deallocated
-              final_state: unknown
-              request_status: accepted
-              changed: null
-        rc: 1
-
-      - name: Azure bloqueo sin objetivos
+        status: completed
+        results:
+        - target: AGROINDUS-DEV
+          status: successful
+          initial_state: deallocated
+          final_state: running
+          request_status: accepted
+          changed: true
+        - target: AGROINDUS-QAS
+          status: timeout
+          initial_state: deallocated
+          final_state: unknown
+          request_status: accepted
+          changed: null
+      rc: 1
+    - name: Azure bloqueo sin objetivos
+      provider: azure
+      action: start
+      launch_type: scheduled
+      expected_status: blocked
+      expected_success: 0
+      expected_failure: 0
+      expected_job_failure: true
+      targets: []
+      response:
+        provider: azure
+        action: unknown
+        status: blocked
+        message: Produccion deshabilitada
+        results: []
+      rc: 1
+    - name: Azure resultado faltante
+      provider: azure
+      action: start
+      launch_type: scheduled
+      expected_status: error
+      expected_success: 1
+      expected_failure: 1
+      expected_job_failure: true
+      targets:
+      - name: AGROINDUS-DEV
+      - name: AGROINDUS-QAS
+      response:
         provider: azure
         action: start
-        launch_type: scheduled
-        expected_status: blocked
-        expected_success: 0
-        expected_failure: 0
-        expected_job_failure: true
-        targets: []
-        response:
-          provider: azure
-          action: unknown
-          status: blocked
-          message: Produccion deshabilitada
-          results: []
-        rc: 1
-
-      - name: Azure resultado faltante
+        status: completed
+        results:
+        - target: AGROINDUS-DEV
+          status: successful
+          final_state: running
+      rc: 0
+    - name: Azure resultado duplicado
+      provider: azure
+      action: start
+      launch_type: scheduled
+      expected_status: error
+      expected_success: 0
+      expected_failure: 2
+      expected_job_failure: true
+      targets:
+      - name: AGROINDUS-DEV
+      - name: AGROINDUS-QAS
+      response:
         provider: azure
         action: start
-        launch_type: scheduled
-        expected_status: error
-        expected_success: 1
-        expected_failure: 1
-        expected_job_failure: true
-        targets:
-          - name: AGROINDUS-DEV
-          - name: AGROINDUS-QAS
-        response:
-          provider: azure
-          action: start
-          status: completed
-          results:
-            - target: AGROINDUS-DEV
-              status: successful
-              final_state: running
-        rc: 0
-
-      - name: Azure resultado duplicado
-        provider: azure
-        action: start
-        launch_type: scheduled
-        expected_status: error
-        expected_success: 0
-        expected_failure: 2
-        expected_job_failure: true
-        targets:
-          - name: AGROINDUS-DEV
-          - name: AGROINDUS-QAS
-        response:
-          provider: azure
-          action: start
-          status: completed
-          results:
-            - target: AGROINDUS-DEV
-              status: successful
-              final_state: running
-            - target: AGROINDUS-DEV
-              status: successful
-              final_state: running
-        rc: 0
-
-      - name: Azure consulta sin objetivos
+        status: completed
+        results:
+        - target: AGROINDUS-DEV
+          status: successful
+          final_state: running
+        - target: AGROINDUS-DEV
+          status: successful
+          final_state: running
+      rc: 0
+    - name: Azure consulta sin objetivos
+      provider: azure
+      action: validate
+      launch_type: manual
+      expected_status: no_targets
+      expected_success: 0
+      expected_failure: 0
+      expected_job_failure: false
+      targets: []
+      response:
         provider: azure
         action: validate
-        launch_type: manual
-        expected_status: no_targets
-        expected_success: 0
-        expected_failure: 0
-        expected_job_failure: false
-        targets: []
-        response:
-          provider: azure
-          action: validate
-          status: completed
-          results: []
-        rc: 0
-
-      - name: AWS regresion consulta
+        status: completed
+        results: []
+      rc: 0
+    - name: AWS regresion consulta
+      provider: aws
+      action: validate
+      launch_type: manual
+      expected_status: validated
+      expected_success: 1
+      expected_failure: 0
+      expected_job_failure: false
+      targets:
+      - name: AWS-TEST
+      results:
+      - target: AWS-TEST
+        status: validated
+        initial_state: running
+        final_state: running
+        changed: false
         provider: aws
         action: validate
-        launch_type: manual
-        expected_status: validated
-        expected_success: 1
-        expected_failure: 0
-        expected_job_failure: false
-        targets:
-          - name: AWS-TEST
-        results:
-          - target: AWS-TEST
-            status: validated
-            initial_state: running
-            final_state: running
-            changed: false
-
+        request_status: not_sent
+    - name: AWS Consulta apagado
+      provider: aws
+      action: validate
+      launch_type: manual
+      expected_status: validated
+      expected_success: 1
+      expected_failure: 0
+      expected_job_failure: false
+      targets:
+      - name: AWS-TEST
+      rc: 0
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: validate
+        status: validated
+        initial_state: stopped
+        final_state: stopped
+        request_status: not_sent
+        changed: false
+    - name: AWS Regresion incidente 3017
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: already_in_state
+      expected_success: 1
+      expected_failure: 0
+      expected_job_failure: false
+      targets:
+      - name: AWS-TEST
+      rc: 0
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: stop
+        status: already_in_state
+        initial_state: stopped
+        final_state: stopped
+        request_status: not_sent
+        changed: false
+    - name: AWS Apagado efectivo
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: successful
+      expected_success: 1
+      expected_failure: 0
+      expected_job_failure: false
+      targets:
+      - name: AWS-TEST
+      rc: 0
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: stop
+        status: successful
+        initial_state: running
+        final_state: stopped
+        request_status: accepted
+        changed: true
+    - name: AWS Apagado en progreso
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: successful
+      expected_success: 1
+      expected_failure: 0
+      expected_job_failure: false
+      targets:
+      - name: AWS-TEST
+      rc: 0
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: stop
+        status: successful
+        initial_state: stopping
+        final_state: stopped
+        request_status: not_sent
+        changed: false
+    - name: AWS Operacion incompatible
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: error
+      expected_success: 0
+      expected_failure: 1
+      expected_job_failure: true
+      targets:
+      - name: AWS-TEST
+      rc: 0
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: validate
+        status: validated
+        initial_state: stopped
+        final_state: stopped
+        request_status: not_sent
+        changed: false
+    - name: AWS Estado final incorrecto
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: error
+      expected_success: 0
+      expected_failure: 1
+      expected_job_failure: true
+      targets:
+      - name: AWS-TEST
+      rc: 0
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: stop
+        status: successful
+        initial_state: running
+        final_state: running
+        request_status: accepted
+        changed: true
+    - name: AWS Solicitud fallida
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: error
+      expected_success: 0
+      expected_failure: 1
+      expected_job_failure: true
+      targets:
+      - name: AWS-TEST
+      rc: 1
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: stop
+        status: error
+        initial_state: running
+        final_state: unknown
+        request_status: attempted
+        changed: null
+    - name: AWS Codigo retorno incompatible
+      provider: aws
+      action: stop
+      launch_type: scheduled
+      expected_status: error
+      expected_success: 0
+      expected_failure: 1
+      expected_job_failure: true
+      targets:
+      - name: AWS-TEST
+      rc: 1
+      results:
+      - provider: aws
+        target: AWS-TEST
+        action: stop
+        status: already_in_state
+        initial_state: stopped
+        final_state: stopped
+        request_status: not_sent
+        changed: false
   tasks:
-
-    - name: Ejecutar casos integrales
-      ansible.builtin.include_tasks:
-        file: cloud_integration_case.yml
-      loop: "{{ test_cases }}"
-      loop_control:
-        loop_var: test_case
-        index_var: test_index
-        label: "{{ test_case.name }}"
-
-    - name: Confirmar pruebas integrales
-      ansible.builtin.debug:
-        msg: "=== 6 PRUEBAS INTEGRALES SATISFACTORIAS ==="
+  - name: Ejecutar casos integrales
+    ansible.builtin.include_tasks:
+      file: cloud_integration_case.yml
+    loop: '{{ test_cases }}'
+    loop_control:
+      loop_var: test_case
+      index_var: test_index
+      label: '{{ test_case.name }}'
+  - name: Confirmar pruebas integrales
+    ansible.builtin.debug:
+      msg: === 14 PRUEBAS INTEGRALES SATISFACTORIAS ===
