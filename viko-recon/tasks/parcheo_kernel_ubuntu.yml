@@ -14,6 +14,11 @@
       - "linux-modules-extra-{{ patch_target_kernel }}"
       - "linux-headers-{{ patch_target_kernel }}"
       - "linux-headers-{{ patch_kernel_abi }}"
+      - linux-generic
+      - linux-image-generic
+      - linux-headers-generic
+      - "linux-tools-{{ patch_target_kernel }}"
+      - "linux-tools-{{ patch_kernel_abi }}"
     patch_kernel_allowed_dependencies:
       - linux-libc-dev
       - linux-tools-common

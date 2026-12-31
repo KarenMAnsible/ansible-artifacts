@@ -6,7 +6,7 @@
       - ansible_distribution_major_version == '24'
       - ansible_architecture == 'x86_64'
       - patch_allow_kernel | bool
-      - patch_reboot | bool
+      - (patch_kernel_dry_run | bool) or (patch_reboot | bool)
       - (patch_kernel_dry_run | bool) or (patch_kernel_vendor_confirmed | default(false) | bool)
       - patch_target_kernel | default('') is match('^6[.]8[.]0-[0-9]+-generic$')
       - patch_target_kernel != ansible_kernel
@@ -30,6 +30,12 @@
       agente_trend: "{{ patch_trend_version.stdout }}"
       caso_fabricante: "{{ patch_kernel_support_case | default('NO_REQUERIDO_SIMULACION') }}"
       catalogo_validado: true
+      version_objetivo: "{{ patch_target_kernel_version | default('NO_DEFINIDA') }}"
+      snapshot_id: "{{ patch_kernel_snapshot_id | default('NO_APLICA_SIMULACION') }}"
+      snapshot_confirmado: "{{ patch_kernel_snapshot_confirmed | default(false) | bool }}"
+      fabricante_confirmado: "{{ patch_kernel_vendor_confirmed | default(false) | bool }}"
+      instalacion_autorizada: "{{ patch_kernel_apply_authorized | default(false) | bool }}"
+      solo_simulacion: "{{ patch_kernel_dry_run | bool }}"
 
 - name: Kernel | comprobar espacio disponible
   ansible.builtin.command:

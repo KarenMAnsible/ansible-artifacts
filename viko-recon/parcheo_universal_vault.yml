@@ -250,9 +250,15 @@
                     that:
                       - inventory_hostname == 'huawei_viko_new_vikowebnew'
                       - ansible_hostname == 'vikowebnew'
-                      - ansible_kernel == '6.8.0-147-generic'
-                      - patch_target_kernel == '6.8.0-155-generic'
-                      - patch_trend_version.stdout | trim == '20.0.3.31610'
+                      - ansible_kernel == (patch_kernel_expected_current | default(''))
+                      - patch_target_kernel == (patch_kernel_authorized_target | default(''))
+                      - patch_trend_version.stdout | trim == (patch_kernel_expected_agent | default(''))
+                      - patch_kernel_apply_authorized | default(false) | bool
+                      - patch_kernel_snapshot_confirmed | default(false) | bool
+                      - patch_kernel_snapshot_id | default('') | trim | length > 0
+                      - patch_target_kernel_version | default('') | length > 0
+                      - patch_kernel_vendor_confirmed | default(false) | bool
+                      - patch_kernel_support_case | default('') | trim | length > 0
                     fail_msg: "Servidor o versiones fuera del alcance del piloto."
                   when: not (patch_kernel_dry_run | bool)
 
