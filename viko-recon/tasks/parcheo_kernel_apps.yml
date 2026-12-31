@@ -1,0 +1,72 @@
+---
+- name: Kernel APP | validar Apache
+  ansible.builtin.command: apache2ctl configtest
+  become: true
+  register: patch_kernel_apache
+  changed_when: false
+
+- name: Kernel APP | validar MySQL
+  ansible.builtin.command: mysqladmin ping
+  become: true
+  register: patch_kernel_mysql
+  changed_when: false
+
+- name: Kernel APP | verificar servicios
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - "{{ item }}"
+  loop:
+    - apache2
+    - mysql
+    - ds_agent
+  register: patch_kernel_app_services
+  changed_when: false
+
+- name: Kernel APP | validar sitio web mediante GET
+  ansible.builtin.uri:
+    url: https://viko.mx
+    method: GET
+    status_code: 200
+    validate_certs: true
+    return_content: false
+    timeout: 30
+  register: patch_kernel_web
+
+- name: Kernel APP | validar HTTPS local
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --noproxy
+      - '*'
+      - --max-time
+      - '30'
+      - --resolve
+      - 'viko.mx:443:127.0.0.1'
+      - --output
+      - /dev/null
+      - --write-out
+      - '%{http_code}'
+      - https://viko.mx/
+  register: patch_kernel_web_local
+  changed_when: false
+
+- name: Kernel APP | exigir respuesta local satisfactoria
+  ansible.builtin.assert:
+    that:
+      - patch_kernel_web_local.rc == 0
+      - patch_kernel_web_local.stdout | trim == '200'
+    fail_msg: "VIKOWEB no responde correctamente por HTTPS local."
+
+- name: Kernel APP | registrar evidencia
+  ansible.builtin.set_fact:
+    patch_kernel_app_evidence:
+      apache: "{{ patch_kernel_apache.rc == 0 }}"
+      mysql: "{{ patch_kernel_mysql.rc == 0 }}"
+      servicios: ACTIVOS
+      http: "{{ patch_kernel_web.status }}"
+      https_local: "{{ patch_kernel_web_local.stdout | trim }}"
+      estado: COMPROBACIONES_BASICAS_SATISFACTORIAS

@@ -1,0 +1,80 @@
+---
+- name: Kernel existente | validar compatibilidad
+  ansible.builtin.assert:
+    that:
+      - patch_trend_detected | bool
+      - patch_trend_service.rc == 0
+      - patch_trend_catalog.status | default(0) == 200
+      - ansible_kernel in patch_trend_supported_kernels
+
+- name: Kernel existente | consultar proteccion efectiva
+  ansible.builtin.command:
+    argv:
+      - /opt/ds_agent/dsa_query
+      - -c
+      - GetAgentStatus
+  become: true
+  register: patch_existing_agent
+  changed_when: false
+  no_log: true
+
+- name: Kernel existente | extraer estado
+  ansible.builtin.set_fact:
+    patch_existing_state: >-
+      {{ patch_existing_agent.stdout
+         | regex_findall('(?m)^AgentStatus[.]agentState: *([^ ]+)$')
+         | first | default('UNKNOWN') }}
+    patch_existing_checked: >-
+      {{ patch_existing_agent.stdout
+         | regex_findall('(?m)^AgentStatus[.]driverChecked: *([0-9]+)')
+         | first | default('0') | int }}
+    patch_existing_hooked: >-
+      {{ patch_existing_agent.stdout
+         | regex_findall('(?m)^AgentStatus[.]driverHooked: *([0-9]+)')
+         | first | default('0') | int }}
+  no_log: true
+
+- name: Kernel existente | comprobar proteccion
+  ansible.builtin.assert:
+    that:
+      - patch_existing_state == 'green'
+      - patch_existing_checked | int > 0
+      - patch_existing_checked | int == patch_existing_hooked | int
+
+- name: Kernel existente | consultar servicios fallidos
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --failed
+      - --plain
+      - --no-legend
+      - --no-pager
+  register: patch_existing_failed
+  changed_when: false
+
+- name: Kernel existente | comprobar servicios
+  ansible.builtin.assert:
+    that:
+      - patch_existing_failed.stdout | trim | length == 0
+
+- name: Kernel existente | validar aplicaciones Vikoweb
+  ansible.builtin.include_tasks: parcheo_kernel_apps.yml
+  when: inventory_hostname == 'huawei_viko_new_vikowebnew'
+
+- name: Kernel existente | registrar resultado
+  ansible.builtin.set_fact:
+    patch_final_status: KERNEL_OBJETIVO_YA_ACTIVO
+    patch_updates_status: NO_EJECUTADAS
+    patch_operational_status: VALIDACION_TECNICA_SATISFACTORIA
+    patch_reboot_initial_status: NO_REQUERIDO
+    patch_reboot_status: NO_EJECUTADO
+    patch_trend_evidence:
+      agente: true
+      version: "{{ patch_trend_version.stdout }}"
+      kernel_actual: "{{ ansible_kernel }}"
+      kernel_objetivo: "{{ patch_target_kernel }}"
+      catalogo_validado: true
+      estado_agente: "{{ patch_existing_state }}"
+      drivers_verificados: "{{ patch_existing_checked }}"
+      drivers_enganchados: "{{ patch_existing_hooked }}"
+      ksp: PROTECCION_OPERATIVA_VERIFICADA

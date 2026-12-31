@@ -12,6 +12,7 @@
     patch_critical_disk_pct: 95
     patch_reboot: true
     patch_allow_kernel: false
+    patch_kernel_dry_run: true
     patch_include_os_upgrades: false
     patch_windows_standard_categories:
       - Application
@@ -56,6 +57,10 @@
       ansible.builtin.set_fact:
         patch_final_status: NO_DETERMINADO
         patch_execution_failed: false
+        patch_reboot_status: NO_EVALUADO
+        patch_reboot_initial_status: NO_EVALUADO
+        patch_updates_status: NO_EVALUADAS
+        patch_operational_status: NO_EVALUADO
 
     - name: Ejecutar parcheo universal controlado
       block:
@@ -194,213 +199,380 @@
             - _viko_access.family == 'linux'
             - ansible_os_family in ['RedHat', 'Suse']
 
-        - name: Linux | impedir kernel sin validacion efectiva KSP
-          ansible.builtin.assert:
-            that:
-              - not (patch_allow_kernel | bool)
-            fail_msg: >-
-              Actualizacion de kernel bloqueada.
-              Validacion efectiva KSP pendiente.
-          when: _viko_access.family == 'linux'
+        - name: Kernel | ejecutar flujo independiente
+          when: patch_allow_kernel | bool
+          block:
+            - name: Kernel | validar plataforma del flujo controlado
+              ansible.builtin.assert:
+                that:
+                  - _viko_access.family == 'linux'
+                  - ansible_distribution == 'Ubuntu'
+                  - ansible_distribution_major_version == '24'
+                  - ansible_architecture == 'x86_64'
+                fail_msg: "Plataforma fuera del alcance del flujo controlado."
 
-        - name: Registrar inicio y alcance
-          ansible.builtin.debug:
-            msg:
-              host: "{{ inventory_hostname }}"
-              so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-              version: "{{ ansible_distribution_version | default('N/D') }}"
-              cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-              snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-              reinicio_autorizado: "{{ patch_reboot | default(false) | bool }}"
-              upgrades_windows_autorizados: "{{ patch_include_os_upgrades | default(false) | bool }}"
-              compatibilidad_kernel_referencia: "{{ patch_kernel_compatibility_reference | default('NO_APLICA') }}"
+            - name: Kernel | detectar objetivo automaticamente
+              when: patch_target_kernel | default('') | length == 0
+              block:
+                - name: Kernel AUTO | preparar repositorios
+                  ansible.builtin.include_tasks: tasks/parcheo_repos_debian.yml
+                  args:
+                    apply:
+                      become: true
 
-        - name: RHEL 8+ | actualizar todos los paquetes instalados
-          ansible.builtin.dnf:
-            name: '*'
-            state: latest
-            update_only: true
-            update_cache: false
-            disablerepo: "{{ patch_rhel_disabled_repos | default([]) }}"
-            exclude: "{{ ['kernel*', 'ds_agent', 'ds-agent'] }}"
-          become: true
-          register: patch_rhel
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'RedHat'
+                - name: Kernel AUTO | detectar candidato
+                  ansible.builtin.include_tasks: tasks/parcheo_kernel_detectar_ubuntu.yml
 
-        - name: SUSE | cargar tareas de parcheo solo en servidores SUSE
-          ansible.builtin.include_tasks: tasks/parcheo_suse.yml
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'Suse'
+                - name: Kernel AUTO | establecer objetivo
+                  ansible.builtin.set_fact:
+                    patch_target_kernel: "{{ patch_kernel_auto_selection.objetivo }}"
 
-        - name: Debian/Ubuntu | proteger kernel y actualizar
-          ansible.builtin.include_tasks: tasks/parcheo_debian.yml
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'Debian'
+              always:
+                - name: Kernel AUTO | limpiar repositorios temporales
+                  ansible.builtin.file:
+                    path: "{{ patch_apt_workspace.path }}"
+                    state: absent
+                  become: true
+                  when:
+                    - patch_apt_workspace is defined
+                    - patch_apt_workspace.path is defined
 
-        - name: Linux | detectar reinicio requerido
-          ansible.builtin.include_tasks: tasks/parcheo_reinicio_linux.yml
-          when: _viko_access.family == 'linux'
+            - name: Kernel | validar objetivo ya activo
+              ansible.builtin.include_tasks: tasks/parcheo_kernel_existente.yml
+              when:
+                - patch_target_kernel | default('') == ansible_kernel
 
-        - name: Linux | reiniciar solamente si es requerido
-          ansible.builtin.reboot:
-            reboot_timeout: 3600
-            post_reboot_delay: 30
-          become: true
-          register: patch_linux_reboot
-          when:
-            - _viko_access.family == 'linux'
-            - patch_reboot | bool
-            - patch_reboot_status | default('NO_DETERMINADO') == 'REQUERIDO'
+            - name: Kernel | procesar objetivo diferente al activo
+              when: patch_target_kernel | default('') != ansible_kernel
+              block:
+                - name: Kernel | restringir instalacion real al piloto
+                  ansible.builtin.assert:
+                    that:
+                      - inventory_hostname == 'huawei_viko_new_vikowebnew'
+                      - ansible_hostname == 'vikowebnew'
+                      - ansible_kernel == (patch_kernel_expected_current | default(''))
+                      - patch_target_kernel == (patch_kernel_authorized_target | default(''))
+                      - patch_trend_version.stdout | trim == (patch_kernel_expected_agent | default(''))
+                      - patch_kernel_apply_authorized | default(false) | bool
+                      - patch_kernel_snapshot_confirmed | default(false) | bool
+                      - patch_kernel_snapshot_id | default('') | trim | length > 0
+                      - patch_target_kernel_version | default('') | length > 0
+                      - patch_kernel_vendor_confirmed | default(false) | bool
+                      - patch_kernel_support_case | default('') | trim | length > 0
+                    fail_msg: "Servidor o versiones fuera del alcance del piloto."
+                  when: not (patch_kernel_dry_run | bool)
 
-        - name: Linux | ejecutar validaciones posteriores
-          ansible.builtin.include_tasks: tasks/parcheo_post_linux.yml
-          when: _viko_access.family == 'linux'
+                - name: Kernel | validar autorizacion
+                  ansible.builtin.include_tasks: tasks/parcheo_kernel_autorizacion.yml
 
-        - name: Windows | instalar todas las categorías aprobadas
-          ansible.windows.win_updates:
-            state: installed
-            category_names: >-
-              {{ '*' if patch_include_os_upgrades | default(false) | bool
-                 else patch_windows_standard_categories }}
-            skip_optional: false
-            server_selection: default
-            reboot: "{{ patch_reboot | default(false) | bool }}"
-            reboot_timeout: 3600
-          register: patch_windows
-          ignore_errors: true
-          when: _viko_access.family == 'windows'
+                - name: Kernel | registrar evidencia inicial Trend
+                  ansible.builtin.set_fact:
+                    patch_trend_evidence:
+                      agente: "{{ patch_trend_detected }}"
+                      version: "{{ patch_trend_version.stdout }}"
+                      kernel_actual: "{{ ansible_kernel }}"
+                      kernel_objetivo: "{{ patch_target_kernel }}"
+                      catalogo_validado: true
+                      estado_agente: "{{ patch_kernel_pre_agent_state }}"
+                      drivers_verificados: "{{ patch_kernel_pre_checked }}"
+                      drivers_enganchados: "{{ patch_kernel_pre_hooked }}"
+                      ksp: PENDIENTE_VALIDACION_EFECTIVA
 
-        - name: RHEL | consultar paquetes pendientes después de actualizar
-          ansible.builtin.command:
-            argv: >-
-              {{
-                ['dnf', '-q', '--setopt=*.skip_if_unavailable=False']
-                + (patch_rhel_disabled_repos | default([])
-                   | map('regex_replace', '^', '--disablerepo=') | list)
-                + ['check-update']
-              }}
-          register: remaining_rhel
-          changed_when: false
-          failed_when: false
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'RedHat'
+                - name: Kernel | preparar repositorios y simular
+                  block:
+                    - name: Kernel | preparar repositorios APT
+                      ansible.builtin.include_tasks: tasks/parcheo_repos_debian.yml
+                      args:
+                        apply:
+                          become: true
 
-        - name: SUSE | consultar paquetes pendientes
-          ansible.builtin.command: zypper --non-interactive --no-refresh list-updates
-          register: remaining_suse
-          changed_when: false
-          failed_when: false
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'Suse'
+                    - name: Kernel | ejecutar flujo Ubuntu
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_ubuntu.yml
 
-        - name: SUSE | consultar parches pendientes
-          ansible.builtin.command: zypper --non-interactive --no-refresh list-patches
-          environment:
-            LC_ALL: C
-          register: remaining_suse_patches
-          changed_when: false
-          failed_when: false
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'Suse'
+                  rescue:
+                    - name: Kernel | registrar fallo durante preparacion o instalacion
+                      ansible.builtin.set_fact:
+                        patch_kernel_recovery_required: >-
+                          {{ patch_kernel_recovery_required | default(false) | bool }}
+                        patch_kernel_install_failure_task: "{{ ansible_failed_task.name }}"
 
-        - name: Debian/Ubuntu | recuperar paquetes pendientes
-          ansible.builtin.set_fact:
-            remaining_debian: "{{ patch_apt_remaining }}"
-          when:
-            - _viko_access.family == 'linux'
-            - ansible_os_family == 'Debian'
+                    - name: Kernel | detener instalacion fallida
+                      ansible.builtin.fail:
+                        msg: >-
+                          Fallo durante preparacion o instalacion del kernel.
+                          Tarea: {{ patch_kernel_install_failure_task }}.
+                          No ejecutar reinicios adicionales.
+                          Revisar estado de paquetes y GRUB.
 
-        - name: Windows | consultar todas las categorías después de instalar
-          ansible.windows.win_updates:
-            state: searched
-            category_names: '*'
-            server_selection: default
-          register: remaining_windows
-          ignore_errors: true
-          when: _viko_access.family == 'windows'
+                  always:
+                    - name: Kernel | eliminar configuracion APT temporal
+                      ansible.builtin.file:
+                        path: "{{ patch_apt_workspace.path }}"
+                        state: absent
+                      become: true
+                      when:
+                        - patch_apt_workspace is defined
+                        - patch_apt_workspace.path is defined
 
-        - name: Consolidar estado Linux
-          ansible.builtin.set_fact:
-            patch_final_status: >-
-              {{
-                ('SIN_PENDIENTES_REPORTADOS' if remaining_rhel.rc == 0 else 'PENDIENTES' if remaining_rhel.rc == 100 else 'NO_DETERMINADO')
-                if ansible_os_family == 'RedHat'
-                else (
-                  'NO_DETERMINADO'
-                  if remaining_suse.rc != 0 or remaining_suse_patches.rc != 0 or
-                     remaining_suse_patches.stdout | regex_findall('([0-9]+) patches needed') | length == 0
-                  else 'PENDIENTES'
-                  if remaining_suse.stdout_lines | select('match', '^v\\s*\\|') | list | length > 0 or
-                     remaining_suse_patches.stdout | regex_findall('([0-9]+) patches needed') | first | int > 0
-                  else 'SIN_PENDIENTES_REPORTADOS'
-                )
-                if ansible_os_family == 'Suse'
-                else (
-                  'NO_DETERMINADO' if remaining_debian.rc != 0
-                  else 'PENDIENTES' if remaining_debian.stdout_lines | reject('match', '^Listing') | reject('equalto', '') | list | length > 0
-                  else 'SIN_PENDIENTES_REPORTADOS'
-                )
-              }}
-          when: _viko_access.family == 'linux'
+                - name: Kernel | registrar resultado de simulacion
+                  ansible.builtin.set_fact:
+                    patch_final_status: SIMULACION_KERNEL_SATISFACTORIA
+                    patch_updates_status: NO_EJECUTADAS
+                    patch_operational_status: NO_INTERVENIDO
+                    patch_reboot_initial_status: NO_EVALUADO
+                    patch_reboot_status: NO_EJECUTADO
+                  when: patch_kernel_dry_run | bool
 
-        - name: Consolidar estado Windows
-          ansible.builtin.set_fact:
-            patch_final_status: >-
-              {{
-                'FALLOS_ACTUALIZACION' if patch_windows is failed
-                else 'NO_DETERMINADO' if remaining_windows is failed
-                else 'FALLOS_ACTUALIZACION' if patch_windows.failed_update_count | default(0) | int > 0
-                else 'REINICIO_PENDIENTE' if patch_windows.reboot_required | default(false)
-                else 'PENDIENTES' if remaining_windows.found_update_count | default(0) | int > 0
-                else 'SIN_PENDIENTES_REPORTADOS'
-              }}
-          when: _viko_access.family == 'windows'
+                - name: Kernel | completar actualizacion autorizada
+                  when: not (patch_kernel_dry_run | bool)
+                  block:
+                    - name: Kernel | seleccionar arranque autorizado
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_arranque.yml
 
-        - name: Conservar estado de actualizaciones
-          ansible.builtin.set_fact:
-            patch_updates_status: "{{ patch_final_status }}"
+                    - name: Kernel | registrar reinicio requerido
+                      ansible.builtin.set_fact:
+                        patch_reboot_initial_status: REQUERIDO
+                        patch_reboot_status: REQUERIDO
 
-        - name: Linux | conservar necesidad inicial de reinicio
-          ansible.builtin.set_fact:
-            patch_reboot_initial_status: "{{ patch_reboot_status }}"
-          when: _viko_access.family == 'linux'
+                    - name: Kernel | reiniciar servidor
+                      ansible.builtin.reboot:
+                        reboot_timeout: 3600
+                        post_reboot_delay: 60
+                      become: true
+                      register: patch_linux_reboot
 
-        - name: Linux | verificar necesidad de reinicio posterior
-          ansible.builtin.include_tasks: tasks/parcheo_reinicio_linux.yml
-          when: _viko_access.family == 'linux'
+                    - name: Kernel | confirmar reinicio ejecutado
+                      ansible.builtin.set_fact:
+                        patch_reboot_status: EJECUTADO
 
-        - name: Linux | consolidar resultado operativo
-          ansible.builtin.set_fact:
-            patch_final_status: >-
-              {{
-                'FALLO_VALIDACION_POSTERIOR'
-                if patch_operational_status == 'FALLO_VALIDACION_POSTERIOR'
-                else 'REINICIO_PENDIENTE'
-                if patch_reboot_status == 'REQUERIDO'
-                else 'NO_DETERMINADO'
-                if (
-                  patch_operational_status == 'NO_DETERMINADO'
-                  or patch_reboot_status == 'NO_DETERMINADO'
-                  or patch_updates_status == 'NO_DETERMINADO'
-                )
-                else patch_updates_status
-              }}
-          when: _viko_access.family == 'linux'
+                    - name: Kernel | validar estado posterior
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_post.yml
 
-        - name: Registrar advertencias de repositorios
-          ansible.builtin.set_fact:
-            patch_final_status: >-
-              {{ patch_final_status ~ '_CON_ADVERTENCIAS' }}
-          when:
-            - patch_repository_warnings | default([]) | length > 0
-            - patch_final_status in ['SIN_PENDIENTES_REPORTADOS', 'PENDIENTES']
+                    - name: Kernel | validar aplicaciones Vikoweb
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_apps.yml
+                      when: inventory_hostname == 'huawei_viko_new_vikowebnew'
+
+                    - name: Kernel | consolidar arranque validado
+                      ansible.builtin.include_tasks: tasks/parcheo_kernel_grub_final.yml
+
+                    - name: Kernel | registrar resultado tecnico
+                      ansible.builtin.set_fact:
+                        patch_final_status: KERNEL_ACTUALIZADO_VALIDACION_APP_PENDIENTE
+                        patch_updates_status: KERNEL_OBJETIVO_INSTALADO
+                        patch_operational_status: VALIDACION_TECNICA_SATISFACTORIA
+                        patch_reboot_status: EJECUTADO
+
+                  rescue:
+                    - name: Kernel | registrar incidente de arranque
+                      ansible.builtin.set_fact:
+                        patch_kernel_recovery_required: true
+
+                    - name: Kernel | detener ante fallo
+                      ansible.builtin.fail:
+                        msg: >-
+                          Actualizacion de kernel no satisfactoria.
+                          Revisar consola, GRUB y Trend.
+                          No ejecutar reinicios adicionales automaticamente.
+
+        - name: Ejecutar parcheo general sin kernel
+          when: not (patch_allow_kernel | bool)
+          block:
+            - name: Registrar inicio y alcance
+              ansible.builtin.debug:
+                msg:
+                  host: "{{ inventory_hostname }}"
+                  so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
+                  version: "{{ ansible_distribution_version | default('N/D') }}"
+                  reinicio_autorizado: "{{ patch_reboot | default(false) | bool }}"
+                  upgrades_windows_autorizados: "{{ patch_include_os_upgrades | default(false) | bool }}"
+                  compatibilidad_kernel_referencia: "{{ patch_kernel_compatibility_reference | default('NO_APLICA') }}"
+
+            - name: RHEL 8+ | actualizar todos los paquetes instalados
+              ansible.builtin.dnf:
+                name: '*'
+                state: latest
+                update_only: true
+                update_cache: false
+                disablerepo: "{{ patch_rhel_disabled_repos | default([]) }}"
+                exclude: "{{ ['kernel*', 'ds_agent', 'ds-agent'] }}"
+              become: true
+              register: patch_rhel
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'RedHat'
+
+            - name: SUSE | cargar tareas de parcheo solo en servidores SUSE
+              ansible.builtin.include_tasks: tasks/parcheo_suse.yml
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'Suse'
+
+            - name: Debian/Ubuntu | proteger kernel y actualizar
+              ansible.builtin.include_tasks: tasks/parcheo_debian.yml
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'Debian'
+
+            - name: Linux | detectar reinicio requerido
+              ansible.builtin.include_tasks: tasks/parcheo_reinicio_linux.yml
+              when: _viko_access.family == 'linux'
+
+            - name: Linux | reiniciar solamente si es requerido
+              ansible.builtin.reboot:
+                reboot_timeout: 3600
+                post_reboot_delay: 30
+              become: true
+              register: patch_linux_reboot
+              when:
+                - _viko_access.family == 'linux'
+                - patch_reboot | bool
+                - patch_reboot_status | default('NO_DETERMINADO') == 'REQUERIDO'
+
+            - name: Linux | ejecutar validaciones posteriores
+              ansible.builtin.include_tasks: tasks/parcheo_post_linux.yml
+              when: _viko_access.family == 'linux'
+
+            - name: Windows | instalar todas las categorías aprobadas
+              ansible.windows.win_updates:
+                state: installed
+                category_names: >-
+                  {{ '*' if patch_include_os_upgrades | default(false) | bool
+                     else patch_windows_standard_categories }}
+                skip_optional: false
+                server_selection: default
+                reboot: "{{ patch_reboot | default(false) | bool }}"
+                reboot_timeout: 3600
+              register: patch_windows
+              ignore_errors: true
+              when: _viko_access.family == 'windows'
+
+            - name: RHEL | consultar paquetes pendientes después de actualizar
+              ansible.builtin.command:
+                argv: >-
+                  {{
+                    ['dnf', '-q', '--setopt=*.skip_if_unavailable=False']
+                    + (patch_rhel_disabled_repos | default([])
+                       | map('regex_replace', '^', '--disablerepo=') | list)
+                    + ['check-update']
+                  }}
+              register: remaining_rhel
+              changed_when: false
+              failed_when: false
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'RedHat'
+
+            - name: SUSE | consultar paquetes pendientes
+              ansible.builtin.command: zypper --non-interactive --no-refresh list-updates
+              register: remaining_suse
+              changed_when: false
+              failed_when: false
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'Suse'
+
+            - name: SUSE | consultar parches pendientes
+              ansible.builtin.command: zypper --non-interactive --no-refresh list-patches
+              environment:
+                LC_ALL: C
+              register: remaining_suse_patches
+              changed_when: false
+              failed_when: false
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'Suse'
+
+            - name: Debian/Ubuntu | recuperar paquetes pendientes
+              ansible.builtin.set_fact:
+                remaining_debian: "{{ patch_apt_remaining }}"
+              when:
+                - _viko_access.family == 'linux'
+                - ansible_os_family == 'Debian'
+
+            - name: Windows | consultar todas las categorías después de instalar
+              ansible.windows.win_updates:
+                state: searched
+                category_names: '*'
+                server_selection: default
+              register: remaining_windows
+              ignore_errors: true
+              when: _viko_access.family == 'windows'
+
+            - name: Consolidar estado Linux
+              ansible.builtin.set_fact:
+                patch_final_status: >-
+                  {{
+                    ('SIN_PENDIENTES_REPORTADOS' if remaining_rhel.rc == 0 else 'PENDIENTES' if remaining_rhel.rc == 100 else 'NO_DETERMINADO')
+                    if ansible_os_family == 'RedHat'
+                    else (
+                      'NO_DETERMINADO'
+                      if remaining_suse.rc != 0 or remaining_suse_patches.rc != 0 or
+                         remaining_suse_patches.stdout | regex_findall('([0-9]+) patches needed') | length == 0
+                      else 'PENDIENTES'
+                      if remaining_suse.stdout_lines | select('match', '^v\\s*\\|') | list | length > 0 or
+                         remaining_suse_patches.stdout | regex_findall('([0-9]+) patches needed') | first | int > 0
+                      else 'SIN_PENDIENTES_REPORTADOS'
+                    )
+                    if ansible_os_family == 'Suse'
+                    else (
+                      'NO_DETERMINADO' if remaining_debian.rc != 0
+                      else 'PENDIENTES' if remaining_debian.stdout_lines | reject('match', '^Listing') | reject('equalto', '') | list | length > 0
+                      else 'SIN_PENDIENTES_REPORTADOS'
+                    )
+                  }}
+              when: _viko_access.family == 'linux'
+
+            - name: Consolidar estado Windows
+              ansible.builtin.set_fact:
+                patch_final_status: >-
+                  {{
+                    'FALLOS_ACTUALIZACION' if patch_windows is failed
+                    else 'NO_DETERMINADO' if remaining_windows is failed
+                    else 'FALLOS_ACTUALIZACION' if patch_windows.failed_update_count | default(0) | int > 0
+                    else 'REINICIO_PENDIENTE' if patch_windows.reboot_required | default(false)
+                    else 'PENDIENTES' if remaining_windows.found_update_count | default(0) | int > 0
+                    else 'SIN_PENDIENTES_REPORTADOS'
+                  }}
+              when: _viko_access.family == 'windows'
+
+            - name: Conservar estado de actualizaciones
+              ansible.builtin.set_fact:
+                patch_updates_status: "{{ patch_final_status }}"
+
+            - name: Linux | conservar necesidad inicial de reinicio
+              ansible.builtin.set_fact:
+                patch_reboot_initial_status: "{{ patch_reboot_status }}"
+              when: _viko_access.family == 'linux'
+
+            - name: Linux | verificar necesidad de reinicio posterior
+              ansible.builtin.include_tasks: tasks/parcheo_reinicio_linux.yml
+              when: _viko_access.family == 'linux'
+
+            - name: Linux | consolidar resultado operativo
+              ansible.builtin.set_fact:
+                patch_final_status: >-
+                  {{
+                    'FALLO_VALIDACION_POSTERIOR'
+                    if patch_operational_status == 'FALLO_VALIDACION_POSTERIOR'
+                    else 'REINICIO_PENDIENTE'
+                    if patch_reboot_status == 'REQUERIDO'
+                    else 'NO_DETERMINADO'
+                    if (
+                      patch_operational_status == 'NO_DETERMINADO'
+                      or patch_reboot_status == 'NO_DETERMINADO'
+                      or patch_updates_status == 'NO_DETERMINADO'
+                    )
+                    else patch_updates_status
+                  }}
+              when: _viko_access.family == 'linux'
+
+            - name: Registrar advertencias de repositorios
+              ansible.builtin.set_fact:
+                patch_final_status: >-
+                  {{ patch_final_status ~ '_CON_ADVERTENCIAS' }}
+              when:
+                - patch_repository_warnings | default([]) | length > 0
+                - patch_final_status in ['SIN_PENDIENTES_REPORTADOS', 'PENDIENTES']
 
       rescue:
         - name: Registrar fallo controlado
@@ -425,8 +597,6 @@
               Servidor: {{ inventory_hostname }}
               IP: {{ ansible_host | default('N/D') }}
               SO: {{ ansible_distribution | default(ansible_os_name | default('Windows')) }} {{ ansible_distribution_version | default('') }}
-              Cambio: {{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}
-              Snapshot: {{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}
               Reinicio autorizado: {{ patch_reboot | default(false) | bool }}
               Estado posterior: {{ patch_final_status }}
               Tarea fallida: {{ patch_failed_task | default('NO_APLICA') }}
@@ -441,10 +611,31 @@
               Validacion Trend Micro:
               {{ patch_trend_evidence | default({}) | to_nice_json }}
 
-              Alcance: Actualizaciones generales de repositorios
-              Kernel autorizado: {{ patch_allow_kernel | bool }}
+              Alcance: {{ 'Kernel controlado' if patch_allow_kernel | bool else 'Actualizaciones generales de repositorios' }}
+              Solo simulacion kernel: {{ patch_kernel_dry_run | bool if patch_allow_kernel | bool else 'NO_APLICA' }}
+              Kernel objetivo: {{ patch_target_kernel | default('NO_APLICA') }}
+              Validacion tecnica kernel:
+              {{ patch_kernel_authorization | default({}) | to_nice_json }}
+              Paquetes simulados:
+              {{ patch_kernel_simulated_packages | default([]) | to_nice_json }}
+              Versiones simuladas:
+              {{ patch_kernel_simulated_versions | default([]) | to_nice_json }}
+              Instalacion kernel ejecutada: {{ patch_kernel_installation.changed | default(false) }}
+              Evidencia de arranque:
+              {{ patch_kernel_boot_evidence | default({}) | to_nice_json }}
+              Validacion posterior kernel:
+              {{ patch_kernel_post_evidence | default({}) | to_nice_json }}
+              Evidencia de aplicaciones:
+              {{ patch_kernel_app_evidence | default({}) | to_nice_json }}
+              Evidencia de recuperacion:
+              {{ patch_kernel_recovery_evidence | default({}) | to_nice_json }}
+              Fallo durante instalacion: {{ patch_kernel_install_failure_task | default('NO_APLICA') }}
+              Recuperacion requiere revision: {{ patch_kernel_recovery_required | default(false) }}
+              Validacion funcional de aplicaciones: {{ 'NO_APLICA_SIMULACION' if patch_allow_kernel | bool and patch_kernel_dry_run | bool else 'PENDIENTE' }}
+
+              Flujo kernel solicitado: {{ patch_allow_kernel | bool }}
               Kernel inicial: {{ ansible_kernel | default('N/A') }}
-              Reinicio Linux requerido: {{ patch_reboot_status | default('NO_APLICA') }}
+              Reinicio Linux requerido: {{ patch_reboot_initial_status | default('NO_APLICA') }}
               Reinicio Linux ejecutado: {{ patch_linux_reboot.rebooted | default(false) }}
               Validaciones posteriores Linux:
               {{ patch_post_evidence | default({}) | to_nice_json }}
@@ -483,8 +674,6 @@
             msg:
               host: "{{ inventory_hostname }}"
               so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-              cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-              snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
               estado: "{{ patch_final_status }}"
               txt_en_aap: "{{ patch_report_file.dest | default('NO_GENERADO') }}"
               instaladas_windows: "{{ patch_windows.installed_update_count | default('NO_APLICA') }}"
@@ -493,7 +682,7 @@
               paquetes_pendientes: >-
                 {{ remaining_rhel.stdout | default(remaining_suse.stdout | default(remaining_debian.stdout | default('NO_APLICA'))) }}
               parches_suse_pendientes: "{{ remaining_suse_patches.stdout | default('NO_APLICA') }}"
-              reinicio: "{{ patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO')) }}"
+              reinicio: "{{ patch_reboot_status | default('NO_EVALUADO') if patch_allow_kernel | bool else (patch_windows.reboot_required | default(patch_linux_reboot.rebooted | default('NO_DETERMINADO'))) }}"
               nota: "Validar aplicaciones y repetir assessment; cero reportado depende del repositorio/WSUS configurado."
 
         - name: Publicar resumen como artifact del Job
@@ -502,8 +691,6 @@
               parcheo_viko:
                 host: "{{ inventory_hostname }}"
                 so: "{{ ansible_distribution | default(ansible_os_name | default('Windows')) }}"
-                cambio: "{{ patch_change_id | default('NO_VERIFICADO_POR_AAP', true) }}"
-                snapshot: "{{ patch_snapshot_id | default('NO_VERIFICADO_POR_AAP', true) }}"
                 estado: "{{ patch_final_status }}"
                 txt_en_aap: "{{ patch_report_file.dest | default('NO_GENERADO') }}"
                 kbs_pendientes: "{{ remaining_windows.updates | default({}) }}"
