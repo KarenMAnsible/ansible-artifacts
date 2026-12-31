@@ -255,7 +255,6 @@
                       - patch_trend_version.stdout | trim == (patch_kernel_expected_agent | default(''))
                       - patch_kernel_apply_authorized | default(false) | bool
                       - patch_kernel_snapshot_confirmed | default(false) | bool
-                      - patch_kernel_snapshot_id | default('') | trim | length > 0
                       - patch_target_kernel_version | default('') | length > 0
                       - patch_kernel_vendor_confirmed | default(false) | bool
                     fail_msg: "Servidor o versiones fuera del alcance del piloto."

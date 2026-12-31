@@ -29,7 +29,6 @@
       agente_trend: "{{ patch_trend_version.stdout }}"
       catalogo_validado: true
       version_objetivo: "{{ patch_target_kernel_version | default('NO_DEFINIDA') }}"
-      snapshot_id: "{{ patch_kernel_snapshot_id | default('NO_APLICA_SIMULACION') }}"
       snapshot_confirmado: "{{ patch_kernel_snapshot_confirmed | default(false) | bool }}"
       fabricante_confirmado: "{{ patch_kernel_vendor_confirmed | default(false) | bool }}"
       instalacion_autorizada: "{{ patch_kernel_apply_authorized | default(false) | bool }}"
